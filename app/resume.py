@@ -88,11 +88,33 @@ def _pdf_text(path: Path) -> tuple[str, int]:
         return "\n".join(pages), doc.page_count
 
 
+# DOCX is a zip of XML. Two untrusted-input hazards: a .docx that is not a real
+# zip (renamed file, corrupt) must fail as a clean 422, and the document.xml
+# entry must not be fully inflated - a small .docx can carry hundreds of MB of
+# zip-bomb XML and OOM the instance. Five MB of document XML is a few thousand
+# pages, far beyond any resume.
+_DOCX_XML_LIMIT = 5 * 1024 * 1024
+
+
 def _docx_text(path: Path) -> str:
     """DOCX is a zip of XML; read word/document.xml with the stdlib."""
-    with zipfile.ZipFile(path) as archive:
-        xml = archive.read("word/document.xml")
-    root = ElementTree.fromstring(xml)
+    try:
+        archive = zipfile.ZipFile(path)
+    except zipfile.BadZipFile as exc:
+        raise ValueError(
+            "This .docx file is not a valid Word document (corrupt or renamed file)."
+        ) from exc
+    with archive:
+        if "word/document.xml" not in archive.namelist():
+            raise ValueError(
+                "This .docx file is missing word/document.xml (corrupt or renamed file)."
+            )
+        # Read only what we allow: ZipExtFile.read(n) decompresses at most n bytes.
+        data = archive.open("word/document.xml").read(_DOCX_XML_LIMIT + 1)
+    if len(data) > _DOCX_XML_LIMIT:
+        raise ValueError("This .docx file's document.xml is too large to parse safely.")
+
+    root = ElementTree.fromstring(data)
     ns = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
     paragraphs = []
     for para in root.iter(f"{ns}p"):
