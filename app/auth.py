@@ -42,6 +42,14 @@ def _hash(password: str, salt: str) -> str:
     return digest.hex()
 
 
+# A sign-in for an unknown email must cost the same as one for a known email:
+# without this, the missing-user path skips the PBKDF2 hash entirely and the
+# response-time difference leaks which emails have accounts. Hashing against a
+# fixed dummy salt equalizes the two paths.
+_DUMMY_SALT = "00" * 16
+_DUMMY_HASH = _hash("role-signal-dummy-password", _DUMMY_SALT)
+
+
 def _public(record: dict) -> dict:
     return {"name": record.get("name", ""), "email": record.get("email", "")}
 
@@ -119,6 +127,10 @@ class AccountStore:
         with self._lock:
             record = self._users.get(email)
             if not record:
+                # Burn one hash anyway so an unknown email costs the same as a
+                # wrong password, then report the failure without leaking which
+                # one it was.
+                _ = hmac.compare_digest(_hash(password, _DUMMY_SALT), _DUMMY_HASH)
                 raise AuthError("No account found for that email.", 401)
             candidate = _hash(password, record["salt"])
             if not hmac.compare_digest(candidate, record["hash"]):
