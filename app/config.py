@@ -85,6 +85,8 @@ class Settings:
     use_public_feed: bool
     feed_timeout: float
     feed_cache_seconds: int
+    upstream_daily_cap: int
+    llm_cache_seconds: int
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -108,6 +110,13 @@ class Settings:
             use_public_feed=_flag("USE_PUBLIC_FEED", "1"),
             feed_timeout=float(os.getenv("FEED_TIMEOUT", "8")),
             feed_cache_seconds=int(os.getenv("FEED_CACHE_SECONDS", "600")),
+            # Total paid upstream calls (LLM + Apify) allowed per UTC day across all
+            # clients. 0 disables the cap. The per-IP limiter handles individual
+            # abusers; this bounds the aggregate bill on the free instance.
+            upstream_daily_cap=int(os.getenv("UPSTREAM_DAILY_CAP", "500")),
+            # Identical LLM prompts are served from memory for this long, so
+            # repeat calls cost nothing and do not count against the cap.
+            llm_cache_seconds=int(os.getenv("LLM_CACHE_SECONDS", "3600")),
         )
 
     @property

@@ -50,6 +50,14 @@ def test_estimate_years_prefers_explicit_experience():
     assert estimate_years("no dates here") is None
 
 
+def test_open_ended_role_runs_until_the_current_year():
+    from datetime import datetime, timezone
+
+    year = datetime.now(timezone.utc).year
+    # "2022 - Present" must count up to today, not a hard-coded year.
+    assert estimate_years(f"Software Engineer 2022 - Present") == year - 2022
+
+
 FRESHER_TEXT = """RIYA SHARMA
 Pune, India | riya.sharma@example.com | +91 90000 12345
 
@@ -93,6 +101,8 @@ def test_detect_skills_respects_word_boundaries():
 def test_pdf_text_extraction_round_trip(tmp_path):
     import fitz
 
+    from app.config import settings
+
     path = tmp_path / "resume.pdf"
     doc = fitz.open()
     page = doc.new_page()
@@ -105,9 +115,87 @@ def test_pdf_text_extraction_round_trip(tmp_path):
 
     profile, parser, pages = load_resume(path)
 
+    # With an LLM key configured the parser is the model id; without one it
+    # degrades to the offline heuristic. Assert against whichever is active.
     assert pages == 1
-    assert parser == "heuristic"
+    assert parser in {"heuristic", settings.openai_model}
     assert profile.email == "priya.nair@example.com"
     assert "python" in profile.skills
     assert profile.years_experience == 4
     assert profile.seniority == "mid"
+
+
+def _make_docx(path, document_xml: str) -> None:
+    import zipfile
+
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr("word/document.xml", document_xml)
+
+
+def _make_zip_without_document_xml(path: Path) -> None:
+    import zipfile
+
+    # A valid zip, but with no word/document.xml member - the case that must
+    # surface as a clean 422, not a KeyError 500.
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr("some_other.xml", "<unrelated-root/>")
+
+
+def test_docx_round_trip_extracts_paragraphs(tmp_path):
+    from app.resume import extract_text
+
+    xml = (
+        '<?xml version="1.0"?>'
+        '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+        "<w:body>"
+        '<w:p><w:r><w:t>Aarav Sharma</w:t></w:r></w:p>'
+        '<w:p><w:r><w:t>Python and PostgreSQL</w:t></w:r></w:p>'
+        "</w:body></w:document>"
+    )
+    path = tmp_path / "resume.docx"
+    _make_docx(path, xml)
+
+    text, pages = extract_text(path)
+    assert pages == 1
+    assert "Aarav Sharma" in text
+    assert "Python and PostgreSQL" in text
+
+
+def test_malformed_docx_fails_cleanly(tmp_path):
+    from app.resume import extract_text
+
+    # A .docx that is really a plain-text file: not a zip, so it must surface as
+    # a ValueError (the API turns this into a 422), not a BadZipFile 500.
+    path = tmp_path / "broken.docx"
+    path.write_text("this is not a zip archive", encoding="utf-8")
+    try:
+        extract_text(path)
+        raise AssertionError("expected a ValueError for a non-zip .docx")
+    except ValueError:
+        pass
+
+
+def test_docx_missing_document_xml_fails_cleanly(tmp_path):
+    from app.resume import extract_text
+
+    path = tmp_path / "empty.docx"
+    _make_zip_without_document_xml(path)
+    try:
+        extract_text(path)
+        raise AssertionError("expected a ValueError for a docx without document.xml")
+    except ValueError:
+        pass
+
+
+def test_corrupt_pdf_fails_cleanly(tmp_path):
+    # A .pdf that is not a real PDF must surface as ValueError (API -> 422),
+    # not a fitz/pypdf library exception (which would be a 500).
+    from app.resume import extract_text
+
+    path = tmp_path / "corrupt.pdf"
+    path.write_text("%PDF-1.4 not actually a real pdf", encoding="utf-8")
+    try:
+        extract_text(path)
+        raise AssertionError("expected a ValueError for a corrupt PDF")
+    except ValueError:
+        pass

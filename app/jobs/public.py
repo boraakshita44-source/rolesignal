@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import html
 import re
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
@@ -59,7 +60,26 @@ _WORD = re.compile(r"[a-z0-9+#.]+")
 
 # Shared by every request: the registry builds a fresh source per search, so an
 # instance cache would never be hit. Keyed by query only (see search()).
+#
+# Two bounds keep this from leaking on a long-running instance: an entry is
+# dropped once it is older than its TTL, and the total number of distinct
+# queries held is capped (oldest first). Without the cap, every role title a
+# user ever searched would keep a copy of up to 40 postings with 4000-char
+# descriptions in RAM forever.
 _CACHE: dict[str, tuple[float, list[Job], list[SourceReport]]] = {}
+_CACHE_LOCK = threading.Lock()
+_CACHE_MAX_KEYS = 64
+
+
+def _evict(now: float, cache_seconds: int) -> None:
+    """Drop expired entries, then enforce the key cap (oldest first)."""
+    stale = [key for key, (stamp, _, _) in _CACHE.items() if now - stamp >= cache_seconds]
+    for key in stale:
+        _CACHE.pop(key, None)
+    overflow = len(_CACHE) - _CACHE_MAX_KEYS
+    if overflow > 0:
+        for key, _ in sorted(_CACHE.items(), key=lambda item: item[1][0])[:overflow]:
+            _CACHE.pop(key, None)
 
 
 # --------------------------------------------------------------- text helpers
@@ -364,7 +384,8 @@ class PublicSource:
         # postings for every city the user tries.
         key = query.strip().lower()
         now = time.time()
-        cached = _CACHE.get(key)
+        with _CACHE_LOCK:
+            cached = _CACHE.get(key)
         if cached and now - cached[0] < self.cache_seconds:
             jobs, reports = cached[1], cached[2]
             self.last_reports = [
@@ -439,6 +460,8 @@ class PublicSource:
         unique.sort(key=lambda job: job.posted_at or datetime.min.replace(tzinfo=timezone.utc), reverse=True)
         unique = unique[: max(limit, 40)]
 
-        _CACHE[key] = (now, unique, reports)
+        with _CACHE_LOCK:
+            _CACHE[key] = (now, unique, reports)
+            _evict(now, self.cache_seconds)
         self.last_reports = reports
         return unique[:limit]

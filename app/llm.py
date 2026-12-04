@@ -7,13 +7,16 @@ setting OPENAI_BASE_URL.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
+import threading
 import time
 from typing import Any
 
 import httpx
 
+from . import upstream
 from .config import settings
 
 
@@ -27,6 +30,26 @@ def enabled() -> bool:
 
 def _endpoint() -> str:
     return settings.openai_base_url.rstrip("/") + "/chat/completions"
+
+
+# --------------------------------------------------------------------------- #
+# Identical-prompt cache.
+#
+# Resume parsing, gap analysis and roadmaps all re-send the same prompts over and
+# over (same resume, same target role). Caching the completed prompt means a
+# repeat costs nothing: it neither hits the network nor counts against the daily
+# upstream cap. The key is the full request payload, so a changed prompt or a
+# different model is a cache miss.
+# --------------------------------------------------------------------------- #
+
+# key -> (timestamp, raw completion content)
+_LLM_CACHE: dict[str, tuple[float, str]] = {}
+_LLM_CACHE_LOCK = threading.Lock()
+
+
+def _cache_key(payload: dict[str, Any]) -> str:
+    canonical = json.dumps(payload, sort_keys=True)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
 def _post(payload: dict[str, Any], timeout: float | None = None) -> dict[str, Any]:
@@ -81,11 +104,36 @@ def chat(
     if json_mode:
         payload["response_format"] = {"type": "json_object"}
 
+    # Cache hit: no network call, no charge against the daily cap.
+    key = _cache_key(payload)
+    ttl = settings.llm_cache_seconds
+    with _LLM_CACHE_LOCK:
+        entry = _LLM_CACHE.get(key)
+        if entry is not None and entry[0] + ttl > time.time():
+            return entry[1]
+
+    # A real network call is a paid call: charge the shared daily budget. If the
+    # cap is exhausted, raise so callers can fall back (parse) or 503 (board).
+    if not upstream.charge_call():
+        raise upstream.UpstreamLimitReached(
+            "Daily upstream-call cap reached; try again after the next UTC day."
+        )
+
     data = _post(payload)
     try:
-        return data["choices"][0]["message"]["content"] or ""
+        content = data["choices"][0]["message"]["content"] or ""
     except (KeyError, IndexError, TypeError) as exc:
         raise LLMUnavailable(f"unexpected completion shape: {exc}") from exc
+
+    with _LLM_CACHE_LOCK:
+        _LLM_CACHE[key] = (time.time(), content)
+        # Bound the cache: keep at most 256 distinct prompts, oldest first.
+        if len(_LLM_CACHE) > 256:
+            for cache_key, _ in sorted(_LLM_CACHE.items(), key=lambda item: item[1][0])[
+                : len(_LLM_CACHE) - 256
+            ]:
+                _LLM_CACHE.pop(cache_key, None)
+    return content
 
 
 _JSON_BLOCK = re.compile(r"\{.*\}", re.DOTALL)

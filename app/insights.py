@@ -11,7 +11,7 @@ from collections import Counter
 
 from pydantic import BaseModel, Field
 
-from . import llm
+from . import llm, upstream
 from .config import settings
 from .matching import JobMatch
 from .resume import ResumeProfile
@@ -285,6 +285,8 @@ def analyse(
     if llm.enabled():
         try:
             gap = _llm_gap(profile, matches, role)
+        except upstream.UpstreamLimitReached:
+            raise  # the daily cap is a hard stop; the endpoint turns it into a 503
         except Exception:  # noqa: BLE001
             gap = heuristic_gap(profile, matches, role)
     else:
@@ -294,6 +296,8 @@ def analyse(
     if llm.enabled():
         try:
             roadmap = _llm_roadmap(gap, profile, horizon_weeks)
+        except upstream.UpstreamLimitReached:
+            raise
         except Exception:  # noqa: BLE001
             roadmap = heuristic_roadmap(gap, horizon_weeks)
     else:

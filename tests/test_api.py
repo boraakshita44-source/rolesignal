@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import pytest
 from fastapi.testclient import TestClient
 
+import app.llm as llm
 from app.main import app
 
 client = TestClient(app)
@@ -24,7 +26,10 @@ Python, FastAPI, PostgreSQL, Redis, Kafka, Docker, AWS, LangChain, RAG, git
 """
 
 
-def upload() -> str:
+def upload(monkeypatch) -> str:
+    # Deterministic: force the offline parser so a configured LLM key never
+    # makes the pipeline tests flaky or slow.
+    monkeypatch.setattr(llm, "enabled", lambda: False)
     response = client.post(
         "/api/resume", files={"file": ("resume.txt", RESUME, "text/plain")}
     )
@@ -38,14 +43,17 @@ def test_health_reports_capabilities():
     assert "model" in body and "apify" in body
 
 
-def test_resume_upload_parses_profile():
+def test_resume_upload_parses_profile(monkeypatch):
+    # Force the deterministic offline parser so the extracted fields are stable
+    # regardless of whether a live LLM key is configured.
+    monkeypatch.setattr(llm, "enabled", lambda: False)
     body = client.post(
         "/api/resume", files={"file": ("resume.txt", RESUME, "text/plain")}
     ).json()
 
     assert body["profile"]["email"] == "aarav.sharma@example.com"
     assert "python" in body["profile"]["skills"]
-    assert body["parser"] in {"gpt-4o", "heuristic"}
+    assert body["parser"] == "heuristic"
     assert body["session_id"]
 
 
@@ -56,8 +64,25 @@ def test_rejects_unsupported_file_type():
     assert response.status_code == 415
 
 
-def test_search_then_insights_pipeline():
-    session_id = upload()
+def test_oversized_upload_is_rejected_without_buffering_the_whole_file(monkeypatch):
+    import dataclasses
+
+    from app import main
+    from app.config import settings
+
+    monkeypatch.setattr(main, "settings", dataclasses.replace(settings, max_upload_mb=1))
+    oversize = b"x" * (2 * 1024 * 1024)  # 2 MB against a 1 MB limit
+    response = client.post(
+        "/api/resume", files={"file": ("big.txt", oversize, "text/plain")}
+    )
+    assert response.status_code == 413
+
+    empty = client.post("/api/resume", files={"file": ("empty.txt", b"", "text/plain")})
+    assert empty.status_code == 400
+
+
+def test_search_then_insights_pipeline(monkeypatch):
+    session_id = upload(monkeypatch)
 
     search = client.post(
         "/api/jobs",
@@ -76,7 +101,7 @@ def test_search_then_insights_pipeline():
     assert insights["gap"]["target_role"]
     assert isinstance(insights["gap"]["gaps"], list)
     assert len(insights["roadmap"]["phases"]) >= 3
-    assert insights["roadmap"]["generated_by"] in {"heuristic", "gpt-4o"}
+    assert insights["roadmap"]["generated_by"] in {"heuristic", "gpt-4o", "openai/gpt-oss-20b"}
 
 
 def test_unknown_session_is_404():

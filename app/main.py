@@ -2,18 +2,20 @@
 
 from __future__ import annotations
 
+import threading
 import time
+from collections import defaultdict, deque
 from html import escape as html_escape
 from pathlib import Path
 
-from fastapi import Cookie, FastAPI, File, HTTPException, Response, UploadFile
+from fastapi import Cookie, FastAPI, File, HTTPException, Request, Response, UploadFile
 from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import auth, insights, jobs as job_pkg
+from . import auth, insights, jobs as job_pkg, upstream
 from .config import STATIC_DIR, settings
-from .jobs.registry import active_feeds, search_jobs
+from .jobs.registry import active_feeds, cache_hit, search_jobs
 from .matching import rank_jobs
 from .resume import SUPPORTED_SUFFIXES, extract_text, parse_resume
 from .store import store
@@ -26,6 +28,54 @@ app = FastAPI(
     version=VERSION,
 )
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+
+
+# --------------------------------------------------------------------------- #
+# Naive per-client rate limiter.
+#
+# Auth endpoints: block credential stuffing.
+# /api/jobs and /api/insights: each call can trigger a *paid* Apify scrape and
+# *paid* LLM generation, and neither requires sign-in, so an anonymous client
+# looping them burns Groq/Apify credits. The 10-min feed cache only throttles
+# identical queries, so these get their own (wider) budgets.
+# --------------------------------------------------------------------------- #
+
+# path -> (max requests, window seconds)
+_RATE_LIMIT = {
+    "/api/auth/signup": (10, 60.0),
+    "/api/auth/signin": (20, 60.0),
+    "/api/jobs": (20, 600.0),
+    "/api/insights": (20, 600.0),
+}
+_attempts: dict[str, dict[str, deque[float]]] = defaultdict(lambda: defaultdict(deque))
+_attempts_lock = threading.Lock()
+
+
+def _client_key(request: Request) -> str:
+    forwarded = request.headers.get("x-forwarded-for", "")
+    return forwarded.split(",")[0].strip() or (request.client.host if request.client else "unknown")
+
+
+@app.middleware("http")
+async def rate_limit_middleware(request: Request, call_next):
+    rule = _RATE_LIMIT.get(request.url.path)
+    if rule is not None:
+        limit, window = rule
+        key = _client_key(request)
+        now = time.monotonic()
+        with _attempts_lock:
+            bucket = _attempts[request.url.path][key]
+            while bucket and now - bucket[0] > window:
+                bucket.popleft()
+            if len(bucket) >= limit:
+                retry = max(1.0, window - (now - bucket[0]))
+                return Response(
+                    "Too many requests, please wait and try again.",
+                    status_code=429,
+                    headers={"Retry-After": str(int(retry) + 1)},
+                )
+            bucket.append(now)
+    return await call_next(request)
 
 
 class JobSearchRequest(BaseModel):
@@ -179,11 +229,20 @@ async def upload_resume(file: UploadFile = File(...)) -> dict:
             415, f"Unsupported file type '{suffix or 'none'}'. Use PDF, DOCX, TXT or MD."
         )
 
-    payload = await file.read()
+    # Read in chunks and stop at the limit: buffering a multi-GB upload in
+    # memory before the size check would OOM the (free) instance.
+    limit_bytes = settings.max_upload_mb * 1024 * 1024
+    chunk_size = 1024 * 1024
+    payload = b""
+    while len(payload) <= limit_bytes:
+        chunk = await file.read(chunk_size)
+        if not chunk:
+            break
+        payload += chunk
+    if len(payload) > limit_bytes:
+        raise HTTPException(413, f"File exceeds {settings.max_upload_mb} MB.")
     if not payload:
         raise HTTPException(400, "The uploaded file is empty.")
-    if len(payload) > settings.max_upload_mb * 1024 * 1024:
-        raise HTTPException(413, f"File exceeds {settings.max_upload_mb} MB.")
 
     tmp_dir = Path(__import__("tempfile").gettempdir())
     target = tmp_dir / f"resume-upload-{time.time_ns()}{suffix}"
@@ -213,6 +272,29 @@ async def upload_resume(file: UploadFile = File(...)) -> dict:
     }
 
 
+def _upstream_guarded_fresh_scrape(
+    query: str, location: str, fetch_limit: int
+) -> tuple["list", "list"]:
+    """Run a feed scrape, but refuse to spend on the paid (Apify) path once the
+    shared daily cap is exhausted.
+
+    The cap's job is to bound *billable* upstream calls. A cache hit already costs
+    nothing, and the keyless public boards plus the bundled demo corpus are free -
+    only Apify runs bill. So we only 503 when every one of these is true:
+      * the daily paid-call cap is exhausted, and
+      * this exact query would NOT come from the feed cache (a real fresh scrape), and
+      * Apify is enabled (the source that would actually be billed).
+    Anything else keeps working for free."""
+    if upstream.exhausted() and not cache_hit(query, location, fetch_limit) and settings.apify_enabled:
+        raise HTTPException(
+            503,
+            "Daily job-search budget is used up for this deployment; try again "
+            "after the next UTC day.",
+            headers={"Retry-After": str(upstream.retry_after_seconds())},
+        )
+    return search_jobs(query, location, fetch_limit)
+
+
 @app.post("/api/jobs")
 def search(payload: JobSearchRequest) -> dict:
     session = store.get(payload.session_id)
@@ -226,7 +308,8 @@ def search(payload: JobSearchRequest) -> dict:
     wanted = payload.limit or settings.default_limit
     # Fetch a wider pool than requested so ranking has choices, then trim. Every
     # extra posting costs scrape time, so 1.5x is enough for the level filter.
-    jobs, reports = search_jobs(query, location, min(max(wanted * 2, 40), settings.max_limit))
+    fetch_limit = min(max(wanted * 2, 40), settings.max_limit)
+    jobs, reports = _upstream_guarded_fresh_scrape(query, location, fetch_limit)
     if payload.remote_only:
         jobs = [job for job in jobs if job.remote]
 
@@ -254,17 +337,31 @@ def generate_insights(payload: InsightRequest) -> dict:
         raise HTTPException(404, "Session expired or unknown. Upload the resume again.")
 
     if not session.matches:
-        jobs, reports = search_jobs(session.profile.headline or "software engineer",
-                                    session.profile.location)
+        headline = session.profile.headline or "software engineer"
+        jobs, reports = _upstream_guarded_fresh_scrape(
+            headline, session.profile.location, settings.default_limit
+        )
         session.matches = rank_jobs(session.profile, jobs)
         session.reports = reports
 
-    gap, roadmap = insights.analyse(
-        session.profile,
-        session.matches,
-        payload.target_role,
-        payload.horizon_weeks,
-    )
+    try:
+        gap, roadmap = insights.analyse(
+            session.profile,
+            session.matches,
+            payload.target_role,
+            payload.horizon_weeks,
+        )
+    except upstream.UpstreamLimitReached as exc:
+        # The model half of insights is a paid call. When the shared daily cap is
+        # exhausted we stop spending and tell the client to come back, rather
+        # than silently billing more (or hiding it behind a heuristic answer on
+        # the board). Genuine LLM errors still degrade to heuristics.
+        raise HTTPException(
+            503,
+            "Daily insight budget is used up for this deployment; try again after "
+            "the next UTC day.",
+            headers={"Retry-After": str(upstream.retry_after_seconds())},
+        ) from exc
     return {
         "gap": gap.model_dump(),
         "roadmap": roadmap.model_dump(mode="json"),

@@ -112,6 +112,8 @@ All settings are environment variables (see `.env.example`). Nothing is required
 | `USE_PUBLIC_FEED` | `0` to skip the keyless live boards (Remotive, Jobicy, Arbeitnow) |
 | `FEED_TIMEOUT`, `FEED_CACHE_SECONDS` | Per-board HTTP timeout (8s) and result cache TTL (600s) |
 | `USE_SAMPLE_FALLBACK` | `0` to disable the bundled demo feed entirely |
+| `UPSTREAM_DAILY_CAP` | Total paid LLM + Apify calls per UTC day; `/api/jobs` and `/api/insights` return 503 once it is used up (cache hits and the free keyless boards still work). `0` disables |
+| `LLM_CACHE_SECONDS` | How long an identical LLM prompt is served from memory instead of re-billed |
 
 ## API
 
@@ -220,6 +222,15 @@ Railway's free plan and Fly.io (card) run the same image.
   clear 422 rather than an empty profile.
 - **Sessions** are in-memory with a two-hour TTL — fine for a single instance, swap `app/store.py`
   for Redis before running multiple workers.
+
+- **Single-instance by design: move users/sessions to a real store before scaling.**
+  Accounts and cookie sessions live in `data/users.json` (a flat file written by `app/auth.py`),
+  and resume sessions live only in process memory (`app/store.py`). Both are correct and
+  self-contained on **one** instance, but neither is shared: with more than one instance or
+  worker, two requests hitting different processes would see different users, and a session
+  token minted on one would not validate on another. Before you run multiple instances, move
+  `app/auth.py`'s user/session records onto Postgres (or Redis) and `app/store.py`'s sessions
+  onto Redis. Until then, keep the deployment to a single instance.
 - **Live boards.** Remotive, Jobicy and Arbeitnow need no key and return real postings, so a
   card's company, description, salary and link all come from the same advert — clicking
   "View posting" opens exactly that job. All three are queried in parallel and cached for
@@ -228,7 +239,7 @@ Railway's free plan and Fly.io (card) run the same image.
   such as a 2021-2025 degree are not years on the job, and a resume with no dated
   employment is treated as entry level. A fresher is shown intern/junior postings only, and
   an experienced candidate does not get intern ads; when nothing in band is available the
-  ranker falls back only to postings with no stated level, never to senior ones.
+  board honestly shows no matches rather than surfacing a senior ad.
 - **Demo feed** timestamps are synthesised from `age_minutes`, so the corpus always looks
   current. Job text is illustrative, not scraped from real postings — it is used only when the
   live boards are unreachable (offline demos) or disabled, and its rows link to a live search

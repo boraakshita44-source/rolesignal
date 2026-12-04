@@ -4,6 +4,7 @@ import pytest
 
 from app.jobs import registry
 from app.jobs.base import Job, JobSourceError, SourceReport
+from app.jobs import public as public_module
 from app.jobs.public import (
     PublicSource,
     from_arbeitnow,
@@ -212,6 +213,28 @@ def test_real_postings_win_over_the_demo_feed(monkeypatch):
 
     assert jobs[0].company == "Real Co"
     assert any(report.source == "remotive" for report in reports)
+
+
+def test_public_cache_is_bounded_by_distinct_queries(feeds):
+    # A long-running instance must not keep one cache entry per role title a
+    # user ever searched: the key count is capped, oldest entries dropped first.
+    public_module._CACHE.clear()
+    cap = public_module._CACHE_MAX_KEYS
+    source = PublicSource(timeout=1, cache_seconds=600)
+    try:
+        # cap + 10 distinct queries: only the newest `cap` may remain.
+        for i in range(cap + 10):
+            source.search(f"python engineer role {i}", "", 40)
+
+        assert len(public_module._CACHE) == cap
+        # Oldest queries were evicted ...
+        assert "python engineer role 0" not in public_module._CACHE
+        assert "python engineer role 9" not in public_module._CACHE
+        # ... and the newest (including the final one) survived.
+        assert f"python engineer role {cap + 9}" in public_module._CACHE
+        assert f"python engineer role 10" in public_module._CACHE
+    finally:
+        public_module._CACHE.clear()
 
 
 def test_demo_feed_is_the_last_resort(monkeypatch):

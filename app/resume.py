@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import re
 import zipfile
+from datetime import datetime, timezone
 from pathlib import Path
 from xml.etree import ElementTree
 
@@ -73,25 +74,55 @@ def extract_text(path: Path | str) -> tuple[str, int]:
 
 
 def _pdf_text(path: Path) -> tuple[str, int]:
+    # A corrupt or unopenable PDF must read as a 422, not a 500: the parser
+    # errors here are library-specific (fitz.FileDataError, pypdf.PdfReadError)
+    # and are not ValueError, so normalize them before returning to the caller.
     try:
         import fitz  # PyMuPDF
+
+        with fitz.open(str(path)) as doc:
+            pages = [page.get_text("text") for page in doc]
+            return "\n".join(pages), doc.page_count
     except ImportError:  # pragma: no cover - pypdf fallback keeps the app usable
         from pypdf import PdfReader
 
-        reader = PdfReader(str(path))
-        pages = [page.extract_text() or "" for page in reader.pages]
-        return "\n".join(pages), len(reader.pages)
+        try:
+            reader = PdfReader(str(path))
+            pages = [page.extract_text() or "" for page in reader.pages]
+            return "\n".join(pages), len(reader.pages)
+        except Exception as exc:
+            raise ValueError("This PDF could not be read (corrupt or password-protected).") from exc
+    except Exception as exc:  # fitz.FileDataError et al. -> clean 422
+        raise ValueError("This PDF could not be read (corrupt or password-protected).") from exc
 
-    with fitz.open(str(path)) as doc:
-        pages = [page.get_text("text") for page in doc]
-        return "\n".join(pages), doc.page_count
+
+# DOCX is a zip of XML. Two untrusted-input hazards: a .docx that is not a real
+# zip (renamed file, corrupt) must fail as a clean 422, and the document.xml
+# entry must not be fully inflated - a small .docx can carry hundreds of MB of
+# zip-bomb XML and OOM the instance. Five MB of document XML is a few thousand
+# pages, far beyond any resume.
+_DOCX_XML_LIMIT = 5 * 1024 * 1024
 
 
 def _docx_text(path: Path) -> str:
     """DOCX is a zip of XML; read word/document.xml with the stdlib."""
-    with zipfile.ZipFile(path) as archive:
-        xml = archive.read("word/document.xml")
-    root = ElementTree.fromstring(xml)
+    try:
+        archive = zipfile.ZipFile(path)
+    except zipfile.BadZipFile as exc:
+        raise ValueError(
+            "This .docx file is not a valid Word document (corrupt or renamed file)."
+        ) from exc
+    with archive:
+        if "word/document.xml" not in archive.namelist():
+            raise ValueError(
+                "This .docx file is missing word/document.xml (corrupt or renamed file)."
+            )
+        # Read only what we allow: ZipExtFile.read(n) decompresses at most n bytes.
+        data = archive.open("word/document.xml").read(_DOCX_XML_LIMIT + 1)
+    if len(data) > _DOCX_XML_LIMIT:
+        raise ValueError("This .docx file's document.xml is too large to parse safely.")
+
+    root = ElementTree.fromstring(data)
     ns = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
     paragraphs = []
     for para in root.iter(f"{ns}p"):
@@ -350,10 +381,13 @@ def estimate_years(text: str) -> float | None:
     explicit = [float(m.group(1)) for m in _YEARS.finditer(text)]
 
     intervals: list[tuple[int, int]] = []
+    current_year = datetime.now(timezone.utc).year
     for match in _DATE_RANGE.finditer(scope):
         start = int(match.group(1))
-        end = 2026 if match.group(2).lower() in {"present", "current"} else int(match.group(2))
-        if 1990 <= start <= end <= 2027:
+        is_open = match.group(2).lower() in {"present", "current"}
+        # Open-ended roles run until today, not a hard-coded year.
+        end = current_year if is_open else int(match.group(2))
+        if 1990 <= start <= end <= current_year + 1:
             intervals.append((start, end))
 
     if explicit:
