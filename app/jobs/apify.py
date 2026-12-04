@@ -14,6 +14,7 @@ from typing import Any
 
 import httpx
 
+from .. import upstream
 from ..config import settings
 from .base import Job, JobSourceError
 from .links import is_http_url, search_url
@@ -219,6 +220,13 @@ class ApifySource:
         }
 
     def _run_actor(self, actor: str, payload: dict[str, Any]) -> list[dict[str, Any]]:
+        # Each sync actor run is a billed call: charge the shared daily budget
+        # before spending. When exhausted, surface as a source error (the search
+        # then degrades to the public feeds / demo corpus, never a silent bill).
+        if not upstream.charge_call():
+            raise JobSourceError(
+                f"{actor}: daily upstream-call cap reached (try again after UTC midnight)"
+            )
         url = f"{API_ROOT}/{actor}/run-sync-get-dataset-items"
         try:
             response = httpx.post(

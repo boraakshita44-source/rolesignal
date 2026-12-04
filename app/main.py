@@ -13,9 +13,9 @@ from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import auth, insights, jobs as job_pkg
+from . import auth, insights, jobs as job_pkg, upstream
 from .config import STATIC_DIR, settings
-from .jobs.registry import active_feeds, search_jobs
+from .jobs.registry import active_feeds, cache_hit, search_jobs
 from .matching import rank_jobs
 from .resume import SUPPORTED_SUFFIXES, extract_text, parse_resume
 from .store import store
@@ -272,6 +272,29 @@ async def upload_resume(file: UploadFile = File(...)) -> dict:
     }
 
 
+def _upstream_guarded_fresh_scrape(
+    query: str, location: str, fetch_limit: int
+) -> tuple["list", "list"]:
+    """Run a feed scrape, but refuse to spend on the paid (Apify) path once the
+    shared daily cap is exhausted.
+
+    The cap's job is to bound *billable* upstream calls. A cache hit already costs
+    nothing, and the keyless public boards plus the bundled demo corpus are free -
+    only Apify runs bill. So we only 503 when every one of these is true:
+      * the daily paid-call cap is exhausted, and
+      * this exact query would NOT come from the feed cache (a real fresh scrape), and
+      * Apify is enabled (the source that would actually be billed).
+    Anything else keeps working for free."""
+    if upstream.exhausted() and not cache_hit(query, location, fetch_limit) and settings.apify_enabled:
+        raise HTTPException(
+            503,
+            "Daily job-search budget is used up for this deployment; try again "
+            "after the next UTC day.",
+            headers={"Retry-After": str(upstream.retry_after_seconds())},
+        )
+    return search_jobs(query, location, fetch_limit)
+
+
 @app.post("/api/jobs")
 def search(payload: JobSearchRequest) -> dict:
     session = store.get(payload.session_id)
@@ -285,7 +308,8 @@ def search(payload: JobSearchRequest) -> dict:
     wanted = payload.limit or settings.default_limit
     # Fetch a wider pool than requested so ranking has choices, then trim. Every
     # extra posting costs scrape time, so 1.5x is enough for the level filter.
-    jobs, reports = search_jobs(query, location, min(max(wanted * 2, 40), settings.max_limit))
+    fetch_limit = min(max(wanted * 2, 40), settings.max_limit)
+    jobs, reports = _upstream_guarded_fresh_scrape(query, location, fetch_limit)
     if payload.remote_only:
         jobs = [job for job in jobs if job.remote]
 
@@ -313,17 +337,31 @@ def generate_insights(payload: InsightRequest) -> dict:
         raise HTTPException(404, "Session expired or unknown. Upload the resume again.")
 
     if not session.matches:
-        jobs, reports = search_jobs(session.profile.headline or "software engineer",
-                                    session.profile.location)
+        headline = session.profile.headline or "software engineer"
+        jobs, reports = _upstream_guarded_fresh_scrape(
+            headline, session.profile.location, settings.default_limit
+        )
         session.matches = rank_jobs(session.profile, jobs)
         session.reports = reports
 
-    gap, roadmap = insights.analyse(
-        session.profile,
-        session.matches,
-        payload.target_role,
-        payload.horizon_weeks,
-    )
+    try:
+        gap, roadmap = insights.analyse(
+            session.profile,
+            session.matches,
+            payload.target_role,
+            payload.horizon_weeks,
+        )
+    except upstream.UpstreamLimitReached as exc:
+        # The model half of insights is a paid call. When the shared daily cap is
+        # exhausted we stop spending and tell the client to come back, rather
+        # than silently billing more (or hiding it behind a heuristic answer on
+        # the board). Genuine LLM errors still degrade to heuristics.
+        raise HTTPException(
+            503,
+            "Daily insight budget is used up for this deployment; try again after "
+            "the next UTC day.",
+            headers={"Retry-After": str(upstream.retry_after_seconds())},
+        ) from exc
     return {
         "gap": gap.model_dump(),
         "roadmap": roadmap.model_dump(mode="json"),

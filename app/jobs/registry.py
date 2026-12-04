@@ -121,6 +121,18 @@ def _remember(
         _CACHE[_cache_key(query, location, limit)] = (now, jobs, reports)
 
 
+def cache_hit(query: str, location: str = "", limit: int | None = None) -> bool:
+    """True when this exact search would be answered from the feed cache.
+
+    Used by the upstream-call cap: a cached query costs nothing, so a request
+    that is a cache hit must keep working even when the daily paid-call budget
+    is exhausted; only a genuine fresh scrape is what gets blocked.
+    """
+    limit = min(limit or settings.default_limit, settings.max_limit)
+    location = location.strip()
+    return _recall(query, location, limit) is not None
+
+
 def search_jobs(
     query: str, location: str = "", limit: int | None = None
 ) -> tuple[list[Job], list[SourceReport]]:
