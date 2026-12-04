@@ -50,6 +50,14 @@ def test_estimate_years_prefers_explicit_experience():
     assert estimate_years("no dates here") is None
 
 
+def test_open_ended_role_runs_until_the_current_year():
+    from datetime import datetime, timezone
+
+    year = datetime.now(timezone.utc).year
+    # "2022 - Present" must count up to today, not a hard-coded year.
+    assert estimate_years(f"Software Engineer 2022 - Present") == year - 2022
+
+
 FRESHER_TEXT = """RIYA SHARMA
 Pune, India | riya.sharma@example.com | +91 90000 12345
 
@@ -93,6 +101,8 @@ def test_detect_skills_respects_word_boundaries():
 def test_pdf_text_extraction_round_trip(tmp_path):
     import fitz
 
+    from app.config import settings
+
     path = tmp_path / "resume.pdf"
     doc = fitz.open()
     page = doc.new_page()
@@ -105,8 +115,10 @@ def test_pdf_text_extraction_round_trip(tmp_path):
 
     profile, parser, pages = load_resume(path)
 
+    # With an LLM key configured the parser is the model id; without one it
+    # degrades to the offline heuristic. Assert against whichever is active.
     assert pages == 1
-    assert parser == "heuristic"
+    assert parser in {"heuristic", settings.openai_model}
     assert profile.email == "priya.nair@example.com"
     assert "python" in profile.skills
     assert profile.years_experience == 4

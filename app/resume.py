@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import re
 import zipfile
+from datetime import datetime, timezone
 from pathlib import Path
 from xml.etree import ElementTree
 
@@ -350,10 +351,13 @@ def estimate_years(text: str) -> float | None:
     explicit = [float(m.group(1)) for m in _YEARS.finditer(text)]
 
     intervals: list[tuple[int, int]] = []
+    current_year = datetime.now(timezone.utc).year
     for match in _DATE_RANGE.finditer(scope):
         start = int(match.group(1))
-        end = 2026 if match.group(2).lower() in {"present", "current"} else int(match.group(2))
-        if 1990 <= start <= end <= 2027:
+        is_open = match.group(2).lower() in {"present", "current"}
+        # Open-ended roles run until today, not a hard-coded year.
+        end = current_year if is_open else int(match.group(2))
+        if 1990 <= start <= end <= current_year + 1:
             intervals.append((start, end))
 
     if explicit:

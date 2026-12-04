@@ -420,12 +420,10 @@ def rank_jobs(
         if len(on_topic) >= min(5, len(jobs)):
             jobs = on_topic
 
-    # A fresher must never see senior posts just to fill a page. When nothing
-    # in band survives, fall back only to postings with no stated level.
-    on_level = [job for job in jobs if level_allows(profile, job)]
-    if not on_level:
-        on_level = [job for job in jobs if not job_level(job) and level_allows(profile, job)]
-    jobs = on_level
+    # A fresher must never see senior posts just to fill a page: drop every
+    # posting the level filter rejects. If that leaves nothing, the board
+    # honestly shows "no matches" rather than surfacing a senior ad.
+    jobs = [job for job in jobs if level_allows(profile, job)]
 
     matches = [score_job(profile, job, query) for job in jobs]
     matches.sort(key=lambda m: (m.score, m.job.posted_at or datetime.min.replace(tzinfo=timezone.utc)), reverse=True)

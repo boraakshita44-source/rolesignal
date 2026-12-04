@@ -22,7 +22,7 @@ from .config import DATA_DIR
 COOKIE_NAME = "rolesignal_session"
 SESSION_TTL = 30 * 24 * 60 * 60
 ITERATIONS = 120_000
-MIN_PASSWORD = 8
+MIN_PASSWORD = 10
 
 _EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[A-Za-z]{2,}$")
 

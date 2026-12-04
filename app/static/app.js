@@ -33,6 +33,17 @@ function esc(value) {
   })[ch]);
 }
 
+// Roadmap resources come from the LLM and can be malformed ("https://", a bare
+// path). Parsing them with new URL() must not be able to throw and freeze the
+// whole panel: on a bad URL, fall back to showing the raw string.
+function safeHostname(urlString) {
+  try {
+    return new URL(urlString).hostname || urlString;
+  } catch {
+    return urlString;
+  }
+}
+
 function ago(iso) {
   if (!iso) return "date unknown";
   const posted = new Date(iso);
@@ -664,8 +675,8 @@ function renderRoadmap(roadmap) {
       const outcomes = (phase.outcomes || []).map((o) => `<li>${esc(o)}</li>`).join("");
       const resources = (phase.resources || [])
         .map((r) =>
-          /^https?:\/\//.test(r)
-            ? `<a href="${esc(r)}" target="_blank" rel="noreferrer noopener">${esc(new URL(r).hostname)}</a>`
+          /^https?:\/\//i.test(String(r))
+            ? `<a href="${esc(r)}" target="_blank" rel="noreferrer noopener">${esc(safeHostname(String(r)))}</a>`
             : `<span class="chip">${esc(r)}</span>`
         )
         .join("");
