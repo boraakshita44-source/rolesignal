@@ -9,7 +9,7 @@ const copy = signup
       sub: "One upload, then a ranked shortlist of jobs you actually qualify for.",
       submit: "Create account",
       password: "new-password",
-      hint: "8+ characters",
+      hint: "10+ characters",
       foot: `Already have an account? <a href="/signin">Sign in</a>`,
     }
   : {
@@ -17,7 +17,7 @@ const copy = signup
       sub: "Sign in to load your matches, saved jobs and roadmap.",
       submit: "Sign in",
       password: "current-password",
-      hint: "8+ characters",
+      hint: "10+ characters",
       foot: `New here? <a href="/signup">Create a free account</a>`,
     };
 
@@ -73,7 +73,7 @@ $("authForm").addEventListener("submit", async (event) => {
   let problem = "";
   if (signup && name.length < 2) problem = "Tell us your name so the dashboard can greet you.";
   else if (!/^[^@\s]+@[^@\s]+\.[A-Za-z]{2,}$/.test(email)) problem = "Enter a valid email address.";
-  else if (signup && password.length < 8) problem = "Use at least 8 characters for the password.";
+  else if (signup && password.length < 10) problem = "Use at least 10 characters for the password.";
   else if (!password) problem = "Enter your password.";
 
   if (problem) {
