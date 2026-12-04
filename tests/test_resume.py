@@ -185,3 +185,17 @@ def test_docx_missing_document_xml_fails_cleanly(tmp_path):
         raise AssertionError("expected a ValueError for a docx without document.xml")
     except ValueError:
         pass
+
+
+def test_corrupt_pdf_fails_cleanly(tmp_path):
+    # A .pdf that is not a real PDF must surface as ValueError (API -> 422),
+    # not a fitz/pypdf library exception (which would be a 500).
+    from app.resume import extract_text
+
+    path = tmp_path / "corrupt.pdf"
+    path.write_text("%PDF-1.4 not actually a real pdf", encoding="utf-8")
+    try:
+        extract_text(path)
+        raise AssertionError("expected a ValueError for a corrupt PDF")
+    except ValueError:
+        pass

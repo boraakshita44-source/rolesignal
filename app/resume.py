@@ -74,18 +74,26 @@ def extract_text(path: Path | str) -> tuple[str, int]:
 
 
 def _pdf_text(path: Path) -> tuple[str, int]:
+    # A corrupt or unopenable PDF must read as a 422, not a 500: the parser
+    # errors here are library-specific (fitz.FileDataError, pypdf.PdfReadError)
+    # and are not ValueError, so normalize them before returning to the caller.
     try:
         import fitz  # PyMuPDF
+
+        with fitz.open(str(path)) as doc:
+            pages = [page.get_text("text") for page in doc]
+            return "\n".join(pages), doc.page_count
     except ImportError:  # pragma: no cover - pypdf fallback keeps the app usable
         from pypdf import PdfReader
 
-        reader = PdfReader(str(path))
-        pages = [page.extract_text() or "" for page in reader.pages]
-        return "\n".join(pages), len(reader.pages)
-
-    with fitz.open(str(path)) as doc:
-        pages = [page.get_text("text") for page in doc]
-        return "\n".join(pages), doc.page_count
+        try:
+            reader = PdfReader(str(path))
+            pages = [page.extract_text() or "" for page in reader.pages]
+            return "\n".join(pages), len(reader.pages)
+        except Exception as exc:
+            raise ValueError("This PDF could not be read (corrupt or password-protected).") from exc
+    except Exception as exc:  # fitz.FileDataError et al. -> clean 422
+        raise ValueError("This PDF could not be read (corrupt or password-protected).") from exc
 
 
 # DOCX is a zip of XML. Two untrusted-input hazards: a .docx that is not a real
