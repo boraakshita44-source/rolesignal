@@ -1,0 +1,278 @@
+"""FastAPI application: resume upload, live job search, gap analysis, roadmap."""
+
+from __future__ import annotations
+
+import time
+from html import escape as html_escape
+from pathlib import Path
+
+from fastapi import Cookie, FastAPI, File, HTTPException, Response, UploadFile
+from fastapi.responses import HTMLResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+from . import auth, insights, jobs as job_pkg
+from .config import STATIC_DIR, settings
+from .jobs.registry import active_feeds, search_jobs
+from .matching import rank_jobs
+from .resume import SUPPORTED_SUFFIXES, extract_text, parse_resume
+from .store import store
+
+VERSION = "1.0.0"
+
+app = FastAPI(
+    title="AI-Powered Job Recommendation System",
+    description="Resume parsing, live job matching, skill-gap analysis and career roadmaps.",
+    version=VERSION,
+)
+app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+
+
+class JobSearchRequest(BaseModel):
+    session_id: str
+    query: str = ""
+    location: str = ""
+    limit: int | None = Field(default=None, ge=1, le=200)
+    remote_only: bool = False
+
+
+class InsightRequest(BaseModel):
+    session_id: str
+    target_role: str = ""
+    horizon_weeks: int = Field(default=12, ge=4, le=52)
+
+
+class Credentials(BaseModel):
+    email: str = Field(min_length=3, max_length=180)
+    password: str = Field(min_length=1, max_length=200)
+    name: str = Field(default="", max_length=120)
+
+
+def _parse_notice(parser: str) -> str | None:
+    """Why the offline parser ran, so a live key is never wrongly blamed."""
+    if parser != "heuristic":
+        return None
+    if not settings.llm_enabled:
+        return "OPENAI_API_KEY not set - parsed with the offline heuristic parser."
+    return (
+        f"{settings.model_label} call failed (rate limit, timeout or invalid reply) - "
+        "parsed with the offline heuristic parser. Try again in a minute."
+    )
+
+
+def _page(filename: str) -> HTMLResponse:
+    """Serve a static page with the configured model substituted in.
+
+    Copy that names one vendor goes stale as soon as the endpoint in .env changes,
+    so the pages carry {{MODEL_*}} tokens instead of a hardcoded model name.
+    """
+    html = (STATIC_DIR / filename).read_text(encoding="utf-8")
+    tokens = {
+        "{{MODEL_NAME}}": settings.model_label,
+        "{{MODEL_INLINE}}": settings.model_inline,
+        "{{MODEL_PARSING}}": settings.model_parsing,
+    }
+    for token, value in tokens.items():
+        html = html.replace(token, html_escape(value))
+    return HTMLResponse(html, headers={"Cache-Control": "no-store"})
+
+
+@app.get("/", include_in_schema=False)
+def home() -> HTMLResponse:
+    """Marketing home page; the job board itself lives at /app."""
+    return _page("home.html")
+
+
+@app.get("/app", include_in_schema=False)
+def board() -> HTMLResponse:
+    return _page("index.html")
+
+
+@app.get("/signin", include_in_schema=False)
+@app.get("/signup", include_in_schema=False)
+def auth_page() -> HTMLResponse:
+    return _page("auth.html")
+
+
+# --------------------------------------------------------------------------- #
+# Accounts: cookie sessions over the small JSON store in app/auth.py
+# --------------------------------------------------------------------------- #
+
+
+def _start(response: Response, email: str) -> None:
+    response.set_cookie(
+        auth.COOKIE_NAME,
+        auth.accounts.start_session(email),
+        max_age=auth.SESSION_TTL,
+        httponly=True,
+        samesite="lax",
+        path="/",
+    )
+
+
+@app.post("/api/auth/signup")
+def signup(payload: Credentials, response: Response) -> dict:
+    try:
+        user = auth.accounts.signup(payload.name, payload.email, payload.password)
+    except auth.AuthError as exc:
+        raise HTTPException(exc.status, str(exc)) from exc
+    _start(response, user["email"])
+    return {"user": user}
+
+
+@app.post("/api/auth/signin")
+def signin(payload: Credentials, response: Response) -> dict:
+    try:
+        user = auth.accounts.signin(payload.email, payload.password)
+    except auth.AuthError as exc:
+        raise HTTPException(exc.status, str(exc)) from exc
+    _start(response, user["email"])
+    return {"user": user}
+
+
+@app.post("/api/auth/signout")
+def signout(
+    response: Response, rolesignal_session: str | None = Cookie(default=None)
+) -> dict:
+    auth.accounts.end_session(rolesignal_session)
+    response.delete_cookie(auth.COOKIE_NAME, path="/")
+    return {"ok": True}
+
+
+@app.get("/api/auth/me")
+def me(rolesignal_session: str | None = Cookie(default=None)) -> dict:
+    user = auth.accounts.user_for(rolesignal_session)
+    return {"user": user, "signed_in": user is not None}
+
+
+@app.get("/api/health")
+def health() -> dict:
+    return {
+        "status": "ok",
+        "version": VERSION,
+        "model": {
+            "enabled": settings.llm_enabled,
+            "name": settings.openai_model,
+            "label": settings.model_label,
+        },
+        "apify": {
+            "enabled": settings.apify_enabled,
+            "actors": {
+                "linkedin": settings.linkedin_actor,
+                "naukri": settings.naukri_actor,
+            }
+            if settings.apify_enabled
+            else {},
+        },
+        "feeds": active_feeds(),
+        "limits": {"default_jobs": settings.default_limit, "max_jobs": settings.max_limit,
+                   "max_upload_mb": settings.max_upload_mb},
+    }
+
+
+@app.post("/api/resume")
+async def upload_resume(file: UploadFile = File(...)) -> dict:
+    filename = file.filename or "resume.pdf"
+    suffix = Path(filename).suffix.lower()
+    if suffix not in SUPPORTED_SUFFIXES:
+        raise HTTPException(
+            415, f"Unsupported file type '{suffix or 'none'}'. Use PDF, DOCX, TXT or MD."
+        )
+
+    payload = await file.read()
+    if not payload:
+        raise HTTPException(400, "The uploaded file is empty.")
+    if len(payload) > settings.max_upload_mb * 1024 * 1024:
+        raise HTTPException(413, f"File exceeds {settings.max_upload_mb} MB.")
+
+    tmp_dir = Path(__import__("tempfile").gettempdir())
+    target = tmp_dir / f"resume-upload-{time.time_ns()}{suffix}"
+    target.write_bytes(payload)
+    try:
+        text, pages = extract_text(target)
+        profile, parser = parse_resume(text, filename)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    finally:
+        target.unlink(missing_ok=True)
+
+    if not profile.skills and not profile.roles:
+        raise HTTPException(
+            422, "Could not extract a usable profile. Is this a scanned/image-only PDF?"
+        )
+
+    session = store.create(profile, filename, parser, pages)
+    return {
+        "session_id": session.id,
+        "filename": filename,
+        "parser": parser,
+        "pages": pages,
+        "chars": len(text),
+        "profile": profile.model_dump(),
+        "notice": _parse_notice(parser),
+    }
+
+
+@app.post("/api/jobs")
+def search(payload: JobSearchRequest) -> dict:
+    session = store.get(payload.session_id)
+    if session is None:
+        raise HTTPException(404, "Session expired or unknown. Upload the resume again.")
+
+    started = time.perf_counter()
+    query = payload.query.strip() or session.profile.headline or "software engineer"
+    location = payload.location.strip() or session.profile.location
+
+    wanted = payload.limit or settings.default_limit
+    # Fetch a wider pool than requested so ranking has choices, then trim. Every
+    # extra posting costs scrape time, so 1.5x is enough for the level filter.
+    jobs, reports = search_jobs(query, location, min(max(wanted * 2, 40), settings.max_limit))
+    if payload.remote_only:
+        jobs = [job for job in jobs if job.remote]
+
+    matches = rank_jobs(session.profile, jobs, limit=wanted, query=query)
+    session.matches = matches
+    session.reports = reports
+    session.last_query = query
+
+    elapsed = int((time.perf_counter() - started) * 1000)
+    return {
+        "query": query,
+        "location": location,
+        "count": len(matches),
+        "live_count": sum(1 for m in matches if m.job.live),
+        "elapsed_ms": elapsed,
+        "reports": [r.model_dump() for r in reports],
+        "matches": [m.model_dump(mode="json") for m in matches],
+    }
+
+
+@app.post("/api/insights")
+def generate_insights(payload: InsightRequest) -> dict:
+    session = store.get(payload.session_id)
+    if session is None:
+        raise HTTPException(404, "Session expired or unknown. Upload the resume again.")
+
+    if not session.matches:
+        jobs, reports = search_jobs(session.profile.headline or "software engineer",
+                                    session.profile.location)
+        session.matches = rank_jobs(session.profile, jobs)
+        session.reports = reports
+
+    gap, roadmap = insights.analyse(
+        session.profile,
+        session.matches,
+        payload.target_role,
+        payload.horizon_weeks,
+    )
+    return {
+        "gap": gap.model_dump(),
+        "roadmap": roadmap.model_dump(mode="json"),
+        "based_on": len(session.matches),
+    }
+
+
+@app.get("/api/meta")
+def meta() -> dict:
+    """Small helper the UI uses for empty-state copy."""
+    return {"feeds": job_pkg.AVAILABLE_FEEDS, "version": VERSION}

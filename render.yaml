@@ -1,0 +1,32 @@
+# Render Blueprint: New > Blueprint > pick this repo, then Apply.
+# Free plan = 512 MB, 0.1 CPU, sleeps after 15 idle minutes, ephemeral disk.
+services:
+  - type: web
+    name: rolesignal
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      # Secrets: sync:false makes Render ask for them in the dashboard, so no
+      # key ever lives in the repo.
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: APIFY_TOKEN
+        sync: false
+      - key: OPENAI_BASE_URL
+        value: https://api.groq.com/openai/v1
+      - key: OPENAI_MODEL
+        value: openai/gpt-oss-20b
+      - key: APIFY_LINKEDIN_ACTOR
+        value: curious_coder~linkedin-jobs-scraper
+      - key: APIFY_NAUKRI_ACTOR
+        value: memo23~naukri-scraper
+      - key: APIFY_TIMEOUT
+        value: "240"
+      - key: USE_PUBLIC_FEED
+        value: "1"
+      - key: USE_SAMPLE_FALLBACK
+        value: "1"

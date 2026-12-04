@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Sign in — RoleSignal</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Sora:wght@400;600;700;800&family=Inter:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="/static/styles.css" />
+  </head>
+  <body class="auth-shell">
+    <div class="bg" aria-hidden="true">
+      <span class="blob b1"></span>
+      <span class="blob b2"></span>
+    </div>
+
+    <main class="auth">
+      <!-- ------------------------------------------------------------ visual -->
+      <section class="auth-visual" data-tilt>
+        <a class="brand light" href="/">
+          <span class="mark3d" aria-hidden="true">
+            <i class="f1"></i><i class="f2"></i><i class="f3"></i>
+            <i class="f4"></i><i class="f5"></i><i class="f6"></i>
+          </span>
+          <span class="brandcopy"><strong>RoleSignal</strong><small>resume → matches</small></span>
+        </a>
+
+        <div class="visual-copy">
+          <h2>Interviews, not<br />rejection emails.</h2>
+          <p>
+            One resume becomes a ranked shortlist of live postings — scored on skills,
+            seniority and freshness, never on keywords alone.
+          </p>
+        </div>
+
+        <div class="scene3d" aria-hidden="true">
+          <div class="orbits"><span class="o1"></span><span class="o2"></span><span class="o3"></span></div>
+          <div class="deck">
+            <article class="dcard back2">
+              <div class="dc-row"><span class="dc-dot"></span><span class="dc-line w40"></span></div>
+              <span class="dc-line w70"></span>
+              <span class="dc-line w55"></span>
+            </article>
+            <article class="dcard back1">
+              <div class="dc-row"><span class="dc-dot alt"></span><span class="dc-line w50"></span></div>
+              <span class="dc-line w80"></span>
+              <span class="dc-line w45"></span>
+            </article>
+            <article class="dcard front">
+              <div class="dc-head">
+                <span class="dc-ava">AS</span>
+                <div>
+                  <span class="dc-line w60 strong"></span>
+                  <span class="dc-line w40"></span>
+                </div>
+                <span class="dc-badge">94<small>match</small></span>
+              </div>
+              <div class="dc-metabar"><i></i><i></i><i></i></div>
+              <span class="dc-line w70"></span>
+              <div class="dc-chips"><span>Python</span><span>RAG</span><span>FastAPI</span></div>
+            </article>
+          </div>
+          <span class="float-chip c1">+ 42 matches</span>
+          <span class="float-chip c2">{{MODEL_PARSING}}</span>
+          <span class="float-chip c3">Senior band</span>
+        </div>
+
+        <div class="visual-foot">
+          <div class="stack-avatars"><span>PS</span><span>MK</span><span>RN</span><span>+</span></div>
+          <p>Built for people who are done guessing which jobs are worth applying to.</p>
+        </div>
+      </section>
+
+      <!-- -------------------------------------------------------------- form -->
+      <section class="auth-panel">
+        <div class="auth-card" data-tilt>
+          <a class="back-home" href="/"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M12 5l-5 5 5 5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg> Back to home</a>
+
+          <div class="auth-switch" role="tablist">
+            <a class="switch-link" id="toSignin" href="/signin" role="tab">Sign in</a>
+            <a class="switch-link" id="toSignup" href="/signup" role="tab">Create account</a>
+          </div>
+
+          <h1 id="authTitle">Welcome back</h1>
+          <p class="auth-sub" id="authSub">Sign in to load your matches, saved jobs and roadmap.</p>
+
+          <form id="authForm" novalidate>
+            <label class="afield" id="nameField" hidden>
+              <span>Full name</span>
+              <input id="name" name="name" autocomplete="name" placeholder="Aarav Sharma" />
+            </label>
+            <label class="afield">
+              <span>Email</span>
+              <input id="email" name="email" type="email" autocomplete="email" placeholder="you@example.com" required />
+            </label>
+            <label class="afield">
+              <span>Password</span>
+              <span class="pw-wrap">
+                <input id="password" name="password" type="password" autocomplete="current-password" placeholder="At least 8 characters" required />
+                <button class="pw-toggle" id="pwToggle" type="button" aria-label="Show password">Show</button>
+              </span>
+            </label>
+
+            <div class="form-row">
+              <label class="remember"><input type="checkbox" id="remember" checked /><span>Keep me signed in</span></label>
+              <span class="hint-link" id="hintLabel">8+ characters</span>
+            </div>
+
+            <div class="auth-error" id="authError" hidden></div>
+
+            <button class="btn-primary wide" id="submitBtn" type="submit">
+              <span id="submitLabel">Sign in</span>
+            </button>
+          </form>
+
+          <div class="or"><span>or</span></div>
+
+          <a class="btn-ghost wide" href="/app?guest=1" id="guestBtn">Continue as guest</a>
+
+          <p class="auth-foot" id="authFoot">
+            New here? <a href="/signup">Create a free account</a>
+          </p>
+          <p class="auth-legal">
+            By continuing you agree to keep the demo data you upload your own. Accounts are
+            stored locally on this machine.
+          </p>
+        </div>
+      </section>
+    </main>
+
+    <script src="/static/auth.js"></script>
+  </body>
+</html>

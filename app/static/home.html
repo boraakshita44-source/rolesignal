@@ -1,0 +1,325 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      name="description"
+      content="RoleSignal reads your resume, scores live job postings against it and shows only the roles you can actually land."
+    />
+    <title>RoleSignal — Jobs matched to your resume</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Sora:wght@400;600;700;800&family=Inter:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="/static/styles.css" />
+  </head>
+  <body class="home-shell">
+    <div class="bg" aria-hidden="true">
+      <span class="blob b1"></span>
+      <span class="blob b2"></span>
+      <span class="blob b3"></span>
+    </div>
+
+    <header class="topbar home-top">
+      <a class="brand" href="/">
+        <span class="mark3d" aria-hidden="true">
+          <i class="f1"></i><i class="f2"></i><i class="f3"></i>
+          <i class="f4"></i><i class="f5"></i><i class="f6"></i>
+        </span>
+        <span class="brandcopy">
+          <strong>RoleSignal</strong>
+          <small>resume → matches</small>
+        </span>
+      </a>
+
+      <nav class="home-nav" aria-label="Main">
+        <a href="#how">How it works</a>
+        <a href="#features">Features</a>
+        <a href="#why">Why it works</a>
+      </nav>
+
+      <div class="topbar-right">
+        <a class="home-signin" href="/signin">Sign in</a>
+        <a class="btn-primary home-cta" href="/signup">Get started free</a>
+      </div>
+    </header>
+
+    <main class="home-main">
+      <!-- ------------------------------------------------------------- hero -->
+      <section class="home-hero">
+        <div class="home-hero-copy">
+          <span class="home-badge"><i class="pulse"></i> AI matching engine · 60+ live sources</span>
+          <h1>
+            Jobs your resume <em>already wins</em> — not the ones that auto-reject it.
+          </h1>
+          <p class="home-sub">
+            Upload one resume. RoleSignal parses it with {{MODEL_INLINE}}, scores live postings against
+            your actual skills and shows only the roles at your level.
+          </p>
+
+          <form class="home-search" id="homeSearch">
+            <label>
+              <span>Role</span>
+              <input id="homeRole" name="role" placeholder="AI engineer, data analyst…" autocomplete="off" />
+            </label>
+            <label>
+              <span>Location</span>
+              <input id="homeLocation" name="location" placeholder="Pune / Remote" autocomplete="off" />
+            </label>
+            <button class="btn-primary" type="submit">
+              Find my matches
+              <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10h11m0 0l-4-4m4 4l-4 4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
+          </form>
+
+          <div class="home-presets" id="homePresets">
+            <button type="button" data-q="AI engineer">AI engineer</button>
+            <button type="button" data-q="backend engineer">Backend</button>
+            <button type="button" data-q="data scientist">Data science</button>
+            <button type="button" data-q="frontend engineer">Frontend</button>
+          </div>
+
+          <p class="home-note">No account needed to try · PDF, DOCX or TXT · resumes never leave this machine.</p>
+        </div>
+
+        <div class="home-stage" aria-hidden="true">
+          <span class="stage-grid"></span>
+          <span class="stage-orbit o1"></span>
+          <span class="stage-orbit o2"></span>
+          <span class="stage-orbit o3"></span>
+
+          <article class="sheet">
+            <div class="sheet-head">
+              <span class="sheet-ava">AS</span>
+              <div>
+                <b>Aarav Sharma</b>
+                <i>ML Engineer · Pune, IN</i>
+              </div>
+              <span class="sheet-parsed">{{MODEL_NAME}}</span>
+            </div>
+            <span class="sheet-line w80"></span>
+            <span class="sheet-line w62"></span>
+            <span class="sheet-line w70"></span>
+            <div class="sheet-chips">
+              <span>Python</span><span>RAG</span><span>FastAPI</span><span>PyMuPDF</span>
+            </div>
+            <div class="sheet-foot">
+              <span class="sheet-meter"><i style="width: 78%"></i></span>
+              <small>profile parsed</small>
+            </div>
+          </article>
+
+          <article class="matchcard">
+            <div class="match-ring">94</div>
+            <div>
+              <b>AI Engineer</b>
+              <small>Remote · full-time</small>
+            </div>
+            <span class="match-tag">Top match</span>
+          </article>
+
+          <article class="gapcard">
+            <span class="gap-dot"></span>
+            <div>
+              <b>1 skill to close</b>
+              <small>Kubernetes · 12-week roadmap ready</small>
+            </div>
+          </article>
+
+          <span class="stage-chip sc1">60+ live postings</span>
+          <span class="stage-chip sc2">Level-scoped</span>
+        </div>
+      </section>
+
+      <!-- ---------------------------------------------------------- sources -->
+      <section class="home-sources" aria-label="Job sources">
+        <p>Pulling live postings from</p>
+        <div>
+          <span>LinkedIn</span>
+          <span>Naukri</span>
+          <span>Remotive</span>
+          <span>Jobicy</span>
+          <span>Arbeitnow</span>
+        </div>
+      </section>
+
+      <!-- ------------------------------------------------------------ stats -->
+      <section class="home-stats">
+        <div><b>60+</b><span>postings scored per search</span></div>
+        <div><b>48 pt</b><span>skills-weighted match score</span></div>
+        <div><b>&lt;2 s</b><span>resume parse to ranked board</span></div>
+        <div><b>0</b><span>senior roles shown to freshers</span></div>
+      </section>
+
+      <!-- -------------------------------------------------------------- how -->
+      <section class="home-section" id="how">
+        <div class="home-head">
+          <span class="home-kicker">How it works</span>
+          <h2>Three steps from resume to shortlist</h2>
+          <p>No keyword stuffing, no spray-and-pray applications. Just the roles that fit what you already have.</p>
+        </div>
+
+        <div class="step-grid">
+          <article class="step-card">
+            <span class="step-badge">01</span>
+            <div class="step-icon">
+              <svg viewBox="0 0 24 24"><path d="M7 3h7l4 4v14H7z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M14 3v4h4M10 12h5M10 16h5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+            </div>
+            <h3>Upload your resume</h3>
+            <p>PyMuPDF pulls the text, then {{MODEL_INLINE}} turns it into a structured profile: skills, roles, seniority and years.</p>
+          </article>
+
+          <article class="step-card">
+            <span class="step-badge">02</span>
+            <div class="step-icon">
+              <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M15.5 15.5L20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+            </div>
+            <h3>We match live postings</h3>
+            <p>LinkedIn, Naukri and open job feeds are scored per posting on skills, title, location and freshness.</p>
+          </article>
+
+          <article class="step-card">
+            <span class="step-badge">03</span>
+            <div class="step-icon">
+              <svg viewBox="0 0 24 24"><path d="M4 18l5-6 4 3 7-9" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/><circle cx="20" cy="6" r="1.6" fill="currentColor"/></svg>
+            </div>
+            <h3>Close the gaps, then apply</h3>
+            <p>See the exact skills you are missing and a phased 12-week roadmap before you spend an evening on an application.</p>
+          </article>
+        </div>
+      </section>
+
+      <!-- --------------------------------------------------------- features -->
+      <section class="home-section" id="features">
+        <div class="home-head">
+          <span class="home-kicker">What's inside</span>
+          <h2>Built like a matching engine, not a job board</h2>
+        </div>
+
+        <div class="feature-grid">
+          <article class="feature-card">
+            <div class="f-icon indigo"><svg viewBox="0 0 24 24"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5" fill="none" stroke="currentColor" stroke-width="1.6"/></svg></div>
+            <h3>Seniority-aware ranking</h3>
+            <p>Work history decides your level band. A fresher only ever sees internships and junior roles; seniors get the senior board.</p>
+          </article>
+
+          <article class="feature-card">
+            <div class="f-icon mint"><svg viewBox="0 0 24 24"><path d="M4 7h7v7H4zM13 10h7v7h-7z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M11 10.5h2M7.5 14v3h9" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></div>
+            <h3>Skill gap analysis</h3>
+            <p>Every posting is split into skills you already match and gaps ranked by priority, with a concrete way to close each one.</p>
+          </article>
+
+          <article class="feature-card">
+            <div class="f-icon violet"><svg viewBox="0 0 24 24"><path d="M4 19h16M6 19V9m5 10V5m5 14v-7" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></div>
+            <h3>Personal roadmap</h3>
+            <p>Missing skills become a week-by-week plan with milestones, resources and a portfolio project that proves the gap is closed.</p>
+          </article>
+
+          <article class="feature-card">
+            <div class="f-icon amber"><svg viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="12" rx="3" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M8 10l-2 2 2 2M16 10l2 2-2 2M13 9l-2 6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+            <h3>MCP server included</h3>
+            <p>The same engine runs as a Model Context Protocol server, so Claude Desktop or any custom client can call it directly.</p>
+          </article>
+        </div>
+      </section>
+
+      <!-- ------------------------------------------------------------- why -->
+      <section class="home-split" id="why">
+        <div class="split-copy">
+          <span class="home-kicker light">Why it works</span>
+          <h2>Most job boards ask <em>“what do you want to be?”</em> We ask <em>“what can you already prove?”</em></h2>
+          <p>
+            The score is deterministic and explainable — 48 points for required-skill overlap, plus title,
+            location, freshness and seniority. Nothing is invented by a model.
+          </p>
+          <ul class="split-list">
+            <li><span></span>Every match lists the skills you hit and the ones you still need.</li>
+            <li><span></span>Postings above your level are filtered before ranking, not after.</li>
+            <li><span></span>Saved jobs and filters stay on your device, not in someone's funnel.</li>
+          </ul>
+          <div class="split-actions">
+            <a class="btn-primary" href="/signup">Create free account</a>
+            <a class="btn-ghost light" href="/signin">Sign in</a>
+          </div>
+        </div>
+
+        <div class="split-art" aria-hidden="true">
+          <span class="split-halo"></span>
+          <article class="why-card">
+            <div class="why-head">
+              <span class="why-ring">94</span>
+              <div>
+                <b>AI Engineer</b>
+                <small>Top match · remote</small>
+              </div>
+            </div>
+            <div class="why-row">
+              <span class="why-label">You already match</span>
+              <div class="why-chips"><span>Python</span><span>RAG</span><span>FastAPI</span></div>
+            </div>
+            <div class="why-row">
+              <span class="why-label">Still missing</span>
+              <div class="why-chips miss"><span>Kubernetes</span></div>
+            </div>
+            <div class="why-bar"><i style="width: 68%"></i><small>Readiness 68</small></div>
+          </article>
+          <article class="why-mini">
+            <b>Level-scoped</b>
+            <small>Senior postings hidden for a fresher profile</small>
+          </article>
+        </div>
+      </section>
+
+      <!-- --------------------------------------------------------- final cta -->
+      <section class="home-final">
+        <div>
+          <h2>Your next role is already posted.</h2>
+          <p>Upload a resume and see the ranked shortlist in under two seconds.</p>
+        </div>
+        <div class="final-actions">
+          <a class="btn-primary" href="/signup">Get started free</a>
+          <a class="btn-ghost" href="/app?guest=1">Try without an account</a>
+        </div>
+      </section>
+    </main>
+
+    <footer class="home-foot">
+      <div class="foot-brand">
+        <a class="brand" href="/">
+          <span class="mark3d" aria-hidden="true">
+            <i class="f1"></i><i class="f2"></i><i class="f3"></i>
+            <i class="f4"></i><i class="f5"></i><i class="f6"></i>
+          </span>
+          <span class="brandcopy"><strong>RoleSignal</strong><small>resume → matches</small></span>
+        </a>
+        <p>Resume parsing, live job matching, gap analysis and roadmaps in one engine.</p>
+      </div>
+      <nav class="foot-links" aria-label="Footer">
+        <div>
+          <b>Product</b>
+          <a href="/app?guest=1">Job matches</a>
+          <a href="/app?guest=1">Skill gap</a>
+          <a href="/app?guest=1">Roadmap</a>
+        </div>
+        <div>
+          <b>Account</b>
+          <a href="/signin">Sign in</a>
+          <a href="/signup">Create account</a>
+          <a href="/api/health">System status</a>
+        </div>
+        <div>
+          <b>Under the hood</b>
+          <span>FastAPI · PyMuPDF</span>
+          <span>{{MODEL_PARSING}}</span>
+          <span>MCP server</span>
+        </div>
+      </nav>
+      <p class="foot-legal">© <span id="footYear">2026</span> RoleSignal · accounts and uploads stay on this machine.</p>
+    </footer>
+
+    <script src="/static/home.js"></script>
+  </body>
+</html>

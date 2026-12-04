@@ -1,0 +1,275 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content="RoleSignal matches live job postings to your resume and shows only the roles you can actually land." />
+    <title>RoleSignal — Jobs matched to your resume</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Sora:wght@400;600;700;800&family=Inter:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="/static/styles.css" />
+  </head>
+  <body class="app-shell">
+    <div class="bg" aria-hidden="true">
+      <span class="blob b1"></span>
+      <span class="blob b2"></span>
+      <span class="blob b3"></span>
+    </div>
+
+    <div class="veil" id="veil">
+      <div class="veil-loader"><span></span><span></span><span></span></div>
+      <p>Warming up your workspace…</p>
+    </div>
+
+    <header class="topbar">
+      <a class="brand" href="/">
+        <span class="mark3d" aria-hidden="true">
+          <i class="f1"></i><i class="f2"></i><i class="f3"></i>
+          <i class="f4"></i><i class="f5"></i><i class="f6"></i>
+        </span>
+        <span class="brandcopy">
+          <strong>RoleSignal</strong>
+          <small>resume → matches</small>
+        </span>
+      </a>
+
+      <nav class="navtabs" aria-label="Sections">
+        <button class="navtab active" data-tab="matches" type="button">Job matches</button>
+        <button class="navtab" data-tab="gap" type="button">Skill gap</button>
+        <button class="navtab" data-tab="roadmap" type="button">Roadmap</button>
+      </nav>
+
+      <div class="topbar-right">
+        <span class="feedchips" id="status"></span>
+        <div class="account">
+          <button class="account-trigger" id="accountBtn" type="button" aria-expanded="false" aria-haspopup="true">
+            <span class="avatar" id="avatar">G</span>
+            <span class="account-name" id="accountName">Guest</span>
+            <svg class="chev" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 8l5 5 5-5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
+          <div class="account-menu" id="accountMenu" hidden>
+            <p class="am-title" id="amName">Guest session</p>
+            <p class="am-mail" id="amMail">Exploring without an account</p>
+            <a class="am-link" href="/signin" id="amSignin">Sign in</a>
+            <a class="am-link" href="/signup" id="amSignup">Create account</a>
+            <button class="am-link danger" id="signoutBtn" type="button" hidden>Sign out</button>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <main class="shell">
+      <!-- ---------------------------------------------------------- left rail -->
+      <aside class="rail">
+        <section class="panel uploader" id="dropzone">
+          <div class="panel-head">
+            <h2><span class="stepno">1</span> Your resume</h2>
+            <span class="mini">PDF · DOCX · TXT</span>
+          </div>
+          <div class="droparea" id="droparea">
+            <span class="dropicon" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><path d="M12 16V4m0 0L8 8m4-4l4 4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/><path d="M4 15v3a2 2 0 002 2h12a2 2 0 002-2v-3" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+            </span>
+            <p class="droptext">Drag &amp; drop your resume</p>
+            <button class="link" id="browse" type="button">or browse files</button>
+            <input type="file" id="file" accept=".pdf,.docx,.txt,.md" hidden />
+          </div>
+          <p class="dropstate" id="dropstate">No resume analysed yet</p>
+          <p class="tiny" id="dropnote">Parsed with PyMuPDF + {{MODEL_NAME}}. Sessions expire after two hours.</p>
+        </section>
+
+        <section class="panel profile" id="profileCard" hidden>
+          <div class="panel-head">
+            <h2>Candidate</h2>
+            <span class="mini" id="parserBadge"></span>
+          </div>
+          <div class="candidate">
+            <span class="candidate-avatar" id="pInitials"></span>
+            <div>
+              <h3 id="pName"></h3>
+              <p class="role" id="pHeadline"></p>
+              <p class="meta" id="pMeta"></p>
+            </div>
+          </div>
+          <p class="summary" id="pSummary"></p>
+          <div class="chips" id="pSkills"></div>
+          <ul class="roles" id="pRoles"></ul>
+        </section>
+
+        <section class="panel filters" id="filtersPanel">
+          <div class="panel-head">
+            <h2>Filters</h2>
+            <button class="link" id="resetFilters" type="button">Reset</button>
+          </div>
+          <label class="field">
+            <span>Experience level</span>
+            <select id="fLevel">
+              <option value="">All levels</option>
+              <option value="intern">Internship</option>
+              <option value="junior">Junior / entry</option>
+              <option value="mid">Mid level</option>
+              <option value="senior">Senior</option>
+              <option value="lead">Lead / staff</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Job type</span>
+            <select id="fType">
+              <option value="">Any type</option>
+              <option value="full">Full-time</option>
+              <option value="part">Part-time</option>
+              <option value="contract">Contract</option>
+              <option value="internship">Internship</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Sort by</span>
+            <select id="fSort">
+              <option value="score">Match score</option>
+              <option value="newest">Newest first</option>
+              <option value="company">Company A–Z</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Search in titles</span>
+            <input id="fText" placeholder="e.g. python, llm, analyst" autocomplete="off" />
+          </label>
+          <label class="toggle">
+            <input type="checkbox" id="fRemote" />
+            <span class="track"><i></i></span>
+            <span>Remote only</span>
+          </label>
+          <label class="toggle">
+            <input type="checkbox" id="fSaved" />
+            <span class="track"><i></i></span>
+            <span>Saved jobs only</span>
+          </label>
+        </section>
+
+        <section class="panel scoring">
+          <details>
+            <summary>How matching works</summary>
+            <ul class="legend">
+              <li><span>Skills</span> 48 pts · required overlap</li>
+              <li><span>Query</span> 10 pts · role you asked for</li>
+              <li><span>Title</span> 12 pts · role alignment</li>
+              <li><span>Bonus</span> 8 pts · nice-to-have overlap</li>
+              <li><span>Seniority</span> 7 pts</li>
+              <li><span>Location</span> 10 pts</li>
+              <li><span>Freshness</span> 5 pts</li>
+            </ul>
+            <p class="tiny">Jobs outside your level band are filtered out, so a fresher never sees a senior posting.</p>
+          </details>
+        </section>
+      </aside>
+
+      <!-- -------------------------------------------------------------- board -->
+      <section class="board">
+        <div class="hero" data-tilt>
+          <div class="hero-copy">
+            <span class="eyebrow"><i class="pulse"></i> AI matching engine online</span>
+            <h1>Roles your resume <em>already wins</em></h1>
+            <p class="herosub">
+              Upload once. We parse the resume, score live postings against your skills and
+              show only the level you can actually land.
+            </p>
+
+            <form class="searchbar" id="searchForm">
+              <div class="sfield">
+                <label for="query">Role</label>
+                <input id="query" placeholder="AI engineer, backend, data analyst…" autocomplete="off" />
+              </div>
+              <div class="sfield">
+                <label for="location">Location</label>
+                <input id="location" placeholder="Pune / Remote" autocomplete="off" />
+              </div>
+              <button class="btn-primary" id="searchBtn" type="submit" disabled>Find matches</button>
+            </form>
+
+            <div class="presets" id="presets">
+              <button type="button" data-q="AI engineer">AI engineer</button>
+              <button type="button" data-q="backend engineer">Backend</button>
+              <button type="button" data-q="data scientist">Data science</button>
+              <button type="button" data-q="frontend engineer">Frontend</button>
+            </div>
+
+            <div class="herostats">
+              <div><b id="statMatches">0</b><span>matches ranked</span></div>
+              <div><b id="statLive">—</b><span>live postings</span></div>
+              <div><b id="statSources">—</b><span>sources connected</span></div>
+            </div>
+          </div>
+
+          <div class="hero-art" aria-hidden="true">
+            <span class="halo"></span>
+            <div class="mini-card mc1">
+              <span class="mc-score">94</span>
+              <i></i><i></i><i></i>
+              <span class="mc-tag">AI Engineer</span>
+            </div>
+            <div class="mini-card mc2">
+              <span class="mc-score alt">78</span>
+              <i></i><i></i>
+              <span class="mc-tag">Backend</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="segmented" role="tablist" aria-label="Result views">
+          <button class="seg active" data-tab="matches" type="button" role="tab">Matches <span id="countMatches">0</span></button>
+          <button class="seg" data-tab="gap" type="button" role="tab">Skill gap</button>
+          <button class="seg" data-tab="roadmap" type="button" role="tab">Roadmap</button>
+        </div>
+
+        <div class="panel-body" id="panel-matches">
+          <div class="results-head">
+            <div>
+              <h2 id="resultsTitle">No matches yet</h2>
+              <p id="resultsSub">Upload a resume, then search for the role you want.</p>
+            </div>
+            <div class="reports" id="reports"></div>
+          </div>
+
+          <div class="joblist" id="matches">
+            <div class="placeholder">
+              <span class="ph-art" aria-hidden="true"><i></i><i></i><i></i></span>
+              <h3>Your shortlist appears here</h3>
+              <p>Every card is scored against the parsed resume, with the skills you already match and the ones a posting still wants.</p>
+            </div>
+          </div>
+        </div>
+
+        <div class="panel-body" id="panel-gap" hidden>
+          <div class="placeholder" id="gapEmpty">
+            <span class="ph-art alt" aria-hidden="true"><i></i><i></i><i></i></span>
+            <h3>Skill gap not generated</h3>
+            <p>Run a search first, then open this view to see what stands between you and the target role.</p>
+          </div>
+          <div id="gapBody" hidden></div>
+        </div>
+
+        <div class="panel-body" id="panel-roadmap" hidden>
+          <div class="placeholder" id="roadmapEmpty">
+            <span class="ph-art alt" aria-hidden="true"><i></i><i></i><i></i></span>
+            <h3>Roadmap not generated</h3>
+            <p>Generated together with the skill gap, from the same job matches.</p>
+          </div>
+          <div id="roadmapBody" hidden></div>
+        </div>
+      </section>
+
+      <!-- ------------------------------------------------------------ preview -->
+      <div class="preview-backdrop" id="previewBackdrop"></div>
+      <aside class="preview" id="preview" aria-live="polite">
+        <div class="preview-inner" id="previewInner"></div>
+      </aside>
+    </main>
+
+    <div class="toasts" id="toasts" aria-live="polite"></div>
+    <script src="/static/app.js"></script>
+  </body>
+</html>
