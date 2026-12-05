@@ -360,6 +360,13 @@ def meta() -> dict:
             "name": settings.openai_model,
             "label": settings.model_label,
         },
+        # Where accounts live, and whether that survives a restart. A host with
+        # an ephemeral disk needs "persistent": true here, otherwise sign-ups
+        # vanish on the next redeploy.
+        "storage": {
+            "engine": auth.accounts.storage,
+            "persistent": auth.accounts.persistent,
+        },
         "apify": {
             "enabled": settings.apify_enabled,
             "actors": {

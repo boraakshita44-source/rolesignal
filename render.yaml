@@ -16,6 +16,15 @@ services:
         sync: false
       - key: APIFY_TOKEN
         sync: false
+      # Accounts + sessions live here, wired to the database below so nothing
+      # has to be pasted. Free Render databases expire 30 days after creation;
+      # swap in a Neon/Supabase URL (sync: false, paste in the dashboard) for a
+      # permanent one. Without a reachable DATABASE_URL the app still runs, but
+      # accounts fall back to data/users.json, which the free plan wipes.
+      - key: DATABASE_URL
+        fromDatabase:
+          name: rolesignal-db
+          property: connectionString
       - key: OPENAI_BASE_URL
         value: https://api.groq.com/openai/v1
       - key: OPENAI_MODEL
@@ -30,3 +39,13 @@ services:
         value: "1"
       - key: USE_SAMPLE_FALLBACK
         value: "1"
+
+databases:
+  # Holds accounts and cookie sessions. 1 GB, free, single instance per
+  # workspace. Expires 30 days after creation (14 days grace); point
+  # DATABASE_URL at Neon instead for a database with no expiry.
+  - name: rolesignal-db
+    databaseName: rolesignal
+    plan: free
+    region: singapore
+    postgresMajorVersion: "16"

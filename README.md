@@ -201,15 +201,26 @@ The app is a single container that reads `PORT` from the environment, so any Doc
    Docker web service named `rolesignal`, health-checked on `/api/health`.
 3. Paste `OPENAI_API_KEY` and `APIFY_TOKEN` when Render asks (`sync: false` keeps them out of
    the repo). `OPENAI_BASE_URL`, `OPENAI_MODEL` and the actor ids are already set in the file.
+4. Set `DATABASE_URL` — **required on the free plan**, see below. Without it, sign-ups are
+   written to `data/users.json` and disappear on the next restart/redeploy.
 
 The free plan is a demo tier, and the trade-offs matter here:
 
 - **512 MB RAM, 0.1 CPU.** Enough for this app, but a job scrape plus uploads is not fast.
 - **Sleeps after 15 idle minutes** and takes about a minute to wake on the next request.
-- **Ephemeral filesystem.** `data/users.json` is rebuilt empty on every deploy and spin-down,
-  so accounts (and the in-memory resume sessions) do not survive a restart. For durable
-  accounts, set `USERS_FILE` to a mounted disk (paid) or move `app/auth.py` onto Postgres.
-- **Free Postgres** on Render exists but expires 30 days after creation.
+- **Ephemeral filesystem.** Anything written to disk — including `data/users.json` — is lost on
+  every deploy, restart and spin-down. That is why accounts must live in a database: set
+  `DATABASE_URL` (a `postgresql://…` URL) and `app/auth.py` stores accounts and cookie
+  sessions in Postgres instead of the file. `GET /api/health` reports `"storage"`
+  (`postgres`/`sqlite`/`json`) and `"persistent"`, so you can check at a glance whether a
+  sign-up will survive the next restart. Resume uploads stay in process memory either way.
+- **Which Postgres?** Render's own free database works but **expires 30 days after creation**
+  (then 14 days of grace before deletion). Neon's free plan has no expiry and needs no card:
+  create a project, copy its connection string (it includes `?sslmode=require`) and paste it as
+  `DATABASE_URL` on Render. Supabase/Aiven free tiers work the same way. The schema
+  (`accounts`, `auth_sessions`) is created automatically on first connect.
+- **Local runs and tests** need no database: with `DATABASE_URL`/`USERS_DB` unset the app keeps
+  using `data/users.json` exactly as before.
 
 Anywhere else: `docker build -t rolesignal . && docker run -p 8000:8000 --env-file .env rolesignal`.
 Railway's free plan and Fly.io (card) run the same image.
@@ -223,14 +234,11 @@ Railway's free plan and Fly.io (card) run the same image.
 - **Sessions** are in-memory with a two-hour TTL — fine for a single instance, swap `app/store.py`
   for Redis before running multiple workers.
 
-- **Single-instance by design: move users/sessions to a real store before scaling.**
-  Accounts and cookie sessions live in `data/users.json` (a flat file written by `app/auth.py`),
-  and resume sessions live only in process memory (`app/store.py`). Both are correct and
-  self-contained on **one** instance, but neither is shared: with more than one instance or
-  worker, two requests hitting different processes would see different users, and a session
-  token minted on one would not validate on another. Before you run multiple instances, move
-  `app/auth.py`'s user/session records onto Postgres (or Redis) and `app/store.py`'s sessions
-  onto Redis. Until then, keep the deployment to a single instance.
+- **Single-instance by design.** Accounts and cookie sessions can be shared through Postgres
+  (`DATABASE_URL`), but resume sessions still live only in process memory (`app/store.py`): with
+  more than one instance or worker, an upload on one process is invisible to the other, and the
+  in-memory rate limiting and feed cache are per process too. Move `app/store.py` onto Redis and
+  keep the deployment to a single instance until then.
 - **Live boards.** Remotive, Jobicy and Arbeitnow need no key and return real postings, so a
   card's company, description, salary and link all come from the same advert — clicking
   "View posting" opens exactly that job. All three are queried in parallel and cached for
