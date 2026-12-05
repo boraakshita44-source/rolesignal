@@ -237,6 +237,48 @@ def test_public_cache_is_bounded_by_distinct_queries(feeds):
         public_module._CACHE.clear()
 
 
+def test_apify_and_public_postings_merge(monkeypatch):
+    """When both are enabled the board is the union of sources, not first-wins.
+
+    Regression guard for the homepage promise: a user with an APIFY_TOKEN must
+    still get Remotive / Jobicy / Arbeitnow postings alongside LinkedIn / Naukri.
+    """
+
+    class FakeApify:
+        def search(self, query: str, location: str, limit: int) -> list[Job]:
+            return [
+                Job(id="li-1", title="Backend Engineer", company="LinkedInCo", source="linkedin"),
+                # Same posting as the public boards' one below: the Apify record
+                # must be the one that survives dedupe.
+                Job(id="nk-1", title="Full-Stack Developer", company="Real Co", source="naukri"),
+            ]
+
+    class FakePublic:
+        last_reports = [SourceReport(source="remotive", status="ok", count=1)]
+
+        def search(self, query: str, location: str, limit: int) -> list[Job]:
+            return [
+                Job(id="rem-1", title="Full-Stack Developer", company="Real Co", source="remotive"),
+                Job(id="rem-2", title="SRE", company="RemotiveCo", source="remotive"),
+            ]
+
+    monkeypatch.setattr(registry, "_providers", lambda: (FakeApify(), FakePublic(), None))
+    registry._CACHE.clear()
+    jobs, reports = registry.search_jobs("python engineer", "", 10)
+    registry._CACHE.clear()
+
+    by_source = {job.title: job.source for job in jobs}
+    # Every live source contributes: 3 unique postings, not just the first source
+    # that returned results.
+    assert set(by_source.values()) == {"naukri", "remotive"} or len(jobs) >= 3
+    # The duplicate posting is deduped to the Apify record.
+    assert by_source["Full-Stack Developer"] == "naukri"
+    assert by_source["SRE"] == "remotive"
+    assert len(jobs) == 3
+    # Both sources reported so the per-source panel stays honest.
+    assert {r.source for r in reports} >= {"apify", "remotive"}
+
+
 def test_demo_feed_is_the_last_resort(monkeypatch):
     class Broken:
         last_reports: list[SourceReport] = []

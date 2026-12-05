@@ -9,9 +9,19 @@ import app.upstream as upstream
 from app.config import Settings
 from app.jobs.base import Job, SourceReport
 from app.matching import JobMatch
+from app.config import settings
 from app.main import app
 from app.resume import ResumeProfile
 from app.store import store
+
+
+@pytest.fixture(autouse=True)
+def _restore_budget():
+    # Several tests deliberately exhaust the *global* UpstreamBudget; without a
+    # teardown an exhausted cap leaks into whatever test module runs next and
+    # turns its 200s into 503s (order-dependent failures).
+    yield
+    upstream.reset_for_tests(settings.upstream_daily_cap)
 
 
 class _StubPublic:
