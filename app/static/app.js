@@ -163,8 +163,15 @@ async function boot() {
         ? `<span class="chip-dot" title="LLM parsing enabled: ${esc(health.model.name)}"><i></i>${esc(health.model.label || health.model.name)}</span>`
         : `<span class="chip-dot demo" title="No OPENAI_API_KEY: heuristic parser"><i></i>heuristic parser</span>`
     );
+    // /api/meta reports the feeds a search actually uses: when Apify is on,
+    // LinkedIn + Naukri AND the keyless public boards all merge into one board.
     const feeds = (health.feeds || []).filter((feed) => feed !== "local-feed");
-    if (health.apify.enabled) {
+    if (health.apify.enabled && feeds.length > 2) {
+      chips.push(
+        `<span class="chip-dot" title="Apify (LinkedIn + Naukri) merged with the keyless public boards"><i></i>${feeds.length} live sources · Apify + public boards</span>`
+      );
+      $("statSources").textContent = String(feeds.length);
+    } else if (health.apify.enabled) {
       chips.push(`<span class="chip-dot"><i></i>Apify · LinkedIn + Naukri</span>`);
       $("statSources").textContent = "2";
     } else if (feeds.length) {
@@ -176,11 +183,9 @@ async function boot() {
     }
     $("status").innerHTML = chips.join("");
     const parser = health.model.label || health.model.name;
-    $("dropnote").textContent = health.apify.enabled
-      ? `Parsed with PyMuPDF + ${parser}; matched against live LinkedIn/Naukri postings.`
-      : feeds.length
-        ? `Parsed with PyMuPDF + ${parser}; matched against live ${feeds.join(", ")} postings.`
-        : `Parsed with PyMuPDF + ${parser}; matched against the bundled demo feed.`;
+    $("dropnote").textContent = feeds.length
+      ? `Parsed with PyMuPDF + ${parser}; matched against live ${feeds.join(", ")} postings.`
+      : `Parsed with PyMuPDF + ${parser}; matched against the bundled demo feed.`;
   } catch {
     $("status").innerHTML = `<span class="chip-dot off"><i></i>backend unreachable</span>`;
   } finally {

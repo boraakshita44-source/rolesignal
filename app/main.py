@@ -13,7 +13,7 @@ from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import auth, insights, jobs as job_pkg, upstream
+from . import auth, insights, upstream
 from .config import STATIC_DIR, settings
 from .jobs.registry import active_feeds, cache_hit, search_jobs
 from .matching import rank_jobs
@@ -353,7 +353,7 @@ def generate_insights(payload: InsightRequest) -> dict:
 def meta() -> dict:
     """Small helper the UI uses for empty-state copy."""
     return {
-        "feeds": job_pkg.AVAILABLE_FEEDS,
+        "feeds": active_feeds(),
         "version": VERSION,
         "model": {
             "enabled": settings.llm_enabled,

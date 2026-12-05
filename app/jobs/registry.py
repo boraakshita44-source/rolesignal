@@ -8,6 +8,7 @@ shows is what its link opens. The local feed is an offline fallback only.
 from __future__ import annotations
 
 import time
+from concurrent.futures import ThreadPoolExecutor
 from threading import Lock
 
 from ..config import settings
@@ -38,45 +39,87 @@ def _providers() -> tuple[ApifySource | None, PublicSource | None, SampleSource 
 
 
 def active_feeds() -> list[str]:
-    """The feeds a search will actually try, in order."""
+    """The feeds a search will actually try.
+
+    Apify and the public boards run in parallel and their results are merged,
+    so when both are enabled all of them are live - not a first-wins cascade.
+    """
+    feeds: list[str] = []
     if settings.apify_enabled:
-        return ["linkedin", "naukri"]
-    feeds = list(PUBLIC_FEEDS) if settings.use_public_feed else []
+        feeds.extend(["linkedin", "naukri"])
+    if settings.use_public_feed:
+        feeds.extend(PUBLIC_FEEDS)
     if settings.use_sample_fallback:
         feeds.append("local-feed")
     return feeds
 
 
 def _attempt(query: str, location: str, limit: int) -> tuple[list[Job], list[SourceReport]]:
+    """Run every enabled live source and merge the results.
+
+    Apify (LinkedIn + Naukri) and the keyless public boards cover different
+    postings, so they are combined instead of the first source that finds
+    anything winning the whole search. That is what the homepage promises:
+    LinkedIn, Naukri, Remotive, Jobicy and Arbeitnow all contribute to one
+    board. The public boards are free and cached, so joining them in parallel
+    adds no billable calls - the daily-cap guard only gates the paid Apify
+    path - and the wait is dominated by the slower Apify actor, not the sum.
+    """
     apify, public, sample = _providers()
     reports: list[SourceReport] = []
     jobs: list[Job] = []
 
-    if apify is not None:
+    def apify_task() -> tuple[list[Job], list[SourceReport]]:
         try:
-            jobs = apify.search(query, location, limit)
-            reports.append(SourceReport(source="apify", status="ok", count=len(jobs)))
+            found = apify.search(query, location, limit)
         except JobSourceError as exc:
-            reports.append(SourceReport(source="apify", status="error", detail=str(exc)[:300]))
-    else:
-        reports.append(
+            return [], [SourceReport(source="apify", status="error", detail=str(exc)[:300])]
+        return found, [SourceReport(source="apify", status="ok", count=len(found))]
+
+    def public_task() -> tuple[list[Job], list[SourceReport]]:
+        try:
+            found = public.search(query, location, limit)
+        except JobSourceError as exc:
+            return [], [SourceReport(source="public-feeds", status="error", detail=str(exc)[:300])]
+        return found, (
+            public.last_reports
+            or [SourceReport(source="public-feeds", status="ok", count=len(found))]
+        )
+
+    apify_jobs: list[Job] = []
+    public_jobs: list[Job] = []
+    apify_reports: list[SourceReport] = []
+    public_reports: list[SourceReport] = []
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        apify_future = pool.submit(apify_task) if apify is not None else None
+        public_future = pool.submit(public_task) if public is not None else None
+        if apify_future is not None:
+            apify_jobs, apify_reports = apify_future.result()
+        if public_future is not None:
+            public_jobs, public_reports = public_future.result()
+
+    if apify is None:
+        apify_reports = [
             SourceReport(
                 source="apify",
                 status="disabled",
                 detail="APIFY_TOKEN not set - LinkedIn/Naukri scraping skipped",
             )
-        )
+        ]
+    reports.extend(apify_reports)
+    reports.extend(public_reports)
 
-    if not jobs and public is not None:
-        try:
-            jobs = public.search(query, location, limit)
-            reports.extend(
-                public.last_reports
-                or [SourceReport(source="public-feeds", status="ok", count=len(jobs))]
-            )
-        except JobSourceError as exc:
-            reports.append(SourceReport(source="public-feeds", status="error", detail=str(exc)[:300]))
+    # The same posting can appear on more than one source; Apify first, so its
+    # (usually richer) record wins the duplicate.
+    seen = set()
+    for job in apify_jobs + public_jobs:
+        key = _key(job)
+        if key not in seen:
+            seen.add(key)
+            jobs.append(job)
 
+    # The bundled corpus is a last resort, only when no live source produced a
+    # single posting, so demo rows never crowd out real ones.
     if not jobs and sample is not None:
         try:
             jobs = sample.search(query, location, limit)
