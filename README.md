@@ -202,7 +202,11 @@ The app is a single container that reads `PORT` from the environment, so any Doc
 3. Paste `OPENAI_API_KEY` and `APIFY_TOKEN` when Render asks (`sync: false` keeps them out of
    the repo). `OPENAI_BASE_URL`, `OPENAI_MODEL` and the actor ids are already set in the file.
 4. Set `DATABASE_URL` — **required on the free plan**, see below. Without it, sign-ups are
-   written to `data/users.json` and disappear on the next restart/redeploy.
+   written to `data/users.json` and disappear on the next restart/redeploy. It is `sync: false`
+   in the blueprint, so paste it in the dashboard: **Render → rolesignal → Environment → Add
+   Environment Variable → key `DATABASE_URL`, value the `postgresql://…?sslmode=require` string
+   Neon gives you → Save** (the service restarts on its own). Check `GET /api/meta`: it should
+   report `"storage": {"engine": "postgres", "persistent": true}`.
 
 The free plan is a demo tier, and the trade-offs matter here:
 
