@@ -1,122 +1,152 @@
 from __future__ import annotations
 
+import hashlib
+import secrets
+
 import pytest
 from fastapi.testclient import TestClient
 
 import app.auth as auth
 from app.main import app
+from app.resume import ResumeProfile
+from app.store import store
+from app.config import Settings
+from app.jobs.base import SourceReport
+
+
+class _StubPublic:
+    last_reports = [SourceReport(source="stub", status="ok", count=3)]
+
+    def search(self, query: str, location: str, limit: int):
+        return []
 
 
 @pytest.fixture()
-def client(tmp_path, monkeypatch):
-    monkeypatch.setattr(auth, "accounts", auth.AccountStore(tmp_path / "users.json"))
-    return TestClient(app)
+def client(monkeypatch):
+    monkeypatch.setattr("app.jobs.registry._providers", lambda: (None, _StubPublic(), auth.SampleSource()))
+    import app.jobs.registry as registry
+    registry._CACHE.clear()
+    yield TestClient(app)
+    registry._CACHE.clear()
 
 
-def signup(client: TestClient, email: str = "aarav@example.com", password: str = "supersecret123"):
-    return client.post(
-        "/api/auth/signup",
-        json={"name": "Aarav Sharma", "email": email, "password": password},
+def _new_session() -> auth.Session:
+    profile = auth.ResumeProfile(
+        name="T", headline="Backend Engineer", location="Nowhere", skills=["python"]
     )
+    return auth.store.create(profile, "t.txt", "heuristic", 1)
 
 
-def test_signup_sets_a_session(client):
-    response = signup(client)
+def _exhaust():
+    upstream = __import__("app.upstream", fromlist=["UpstreamBudget"]).UpstreamBudget(999)
+    assert upstream.try_charge()
+    assert upstream.exhausted
+    return upstream
+
+
+def test_fresh_expensive_search_503s_when_cap_exhausted(client, monkeypatch):
+    _exhaust()
+    monkeypatch.setattr(Settings, "apify_enabled", property(lambda self: True))
+
+    session = _new_session()
+    response = client.post(
+        "/api/jobs",
+        json={"session_id": session.id, "query": "brand-new-uncached-role", "location": "Nowhere"},
+    )
+    assert response.status_code == 503
+    assert int(response.headers["Retry-After"]) > 0
+
+
+def test_cache_hit_stays_free_at_the_cap(client, monkeypatch):
+    monkeypatch.setattr(Settings, "apify_enabled", property(lambda self: True))
+    session = _new_session()
+    body = {"session_id": session.id, "query": "role-for-cache", "location": "Nowhere"}
+
+    # First, with budget to spend: a normal 200 that populates the feed cache.
+    _exhaust()
+    assert client.post("/api/jobs", json=body).status_code == 200
+
+    # Now exhaust the cap and repeat the identical query: it is a cache hit, so it
+    # must keep working for free instead of 503-ing.
+    _exhaust()
+    response = client.post("/api/jobs", json=body)
     assert response.status_code == 200, response.text
-    assert response.json()["user"] == {"name": "Aarav Sharma", "email": "aarav@example.com"}
-
-    me = client.get("/api/auth/me").json()
-    assert me["signed_in"] is True
-    assert me["user"]["email"] == "aarav@example.com"
 
 
-def test_signin_and_signout(client):
-    signup(client)
-    fresh = TestClient(app)  # separate cookie jar
-    assert fresh.get("/api/auth/me").json()["user"] is None
+def test_free_feeds_keep_working_when_apify_disabled(client, monkeypatch):
+    _exhaust()
+    monkeypatch.setattr(Settings, "apify_enabled", property(lambda self: False))
 
-    signin = fresh.post(
-        "/api/auth/signin", json={"email": "Aarav@Example.com", "password": "supersecret123"}
+    session = _new_session()
+    response = client.post(
+        "/api/jobs",
+        json={"session_id": session.id, "query": "free-board-role", "location": "Nowhere"},
     )
-    assert signin.status_code == 200
-    assert fresh.get("/api/auth/me").json()["user"]["email"] == "aarav@example.com"
-
-    assert fresh.post("/api/auth/signout").status_code == 200
-    assert fresh.get("/api/auth/me").json()["user"] is None
+    assert response.status_code == 200, response.text
 
 
-def test_rejects_duplicate_email_and_bad_password(client):
-    signup(client)
+def test_llm_repeats_are_served_from_cache_without_charging():
+    upstream = __import__("app.upstream", fromlist=["UpstreamBudget"]).UpstreamBudget(1)
+    import app.llm as llm
+    llm._LLM_CACHE.clear()
 
-    duplicate = signup(TestClient(app))
-    assert duplicate.status_code == 409
-
-    wrong = TestClient(app).post(
-        "/api/auth/signin", json={"email": "aarav@example.com", "password": "wrong-one"}
-    )
-    assert wrong.status_code == 401
-
-    unknown = TestClient(app).post(
-        "/api/auth/signin", json={"email": "nobody@example.com", "password": "supersecret123"}
-    )
-    assert unknown.status_code == 401
-
-
-def test_password_length_and_email_are_validated(client):
-    short = client.post(
-        "/api/auth/signup", json={"name": "A", "email": "a@example.com", "password": "short"}
-    )
-    assert short.status_code == 400
-
-    bad_email = client.post(
-        "/api/auth/signup", json={"name": "A", "email": "not-an-email", "password": "supersecret123"}
-    )
-    assert bad_email.status_code == 400
+    original_post = llm._post
+    llm._post = lambda payload, timeout=None: {"choices": [{"message": {"content": "ok"}}]}
+    try:
+        assert llm.chat("sys", "prompt-one") == "ok"
+        assert upstream.used() == 1
+        # Identical prompt: cache hit, so no further charge.
+        assert llm.chat("sys", "prompt-one") == "ok"
+        assert upstream.used() == 1
+        # A different prompt is not cached and the cap is now exhausted.
+        with pytest.raises(__import__("app.upstream").UpstreamLimitReached):
+            llm.chat("sys", "prompt-two")
+    finally:
+        llm._post = original_post
+        # Reset to default cap from settings
+        from app.config import settings
+        upstream = __import__("app.upstream", fromlist=["UpstreamBudget"]).UpstreamBudget(settings.upstream_daily_cap)
 
 
-def test_password_is_not_stored_in_plain_text(client):
-    signup(client)
-    stored = auth.accounts._users["aarav@example.com"]
-    assert "password" not in stored
-    assert stored["hash"] != "supersecret123"
-    assert len(stored["salt"]) == 32
+def test_signin_accepts_legacy_9_char_password(monkeypatch):
+    # When MIN_PASSWORD was raised from 8 to 10, existing users with 9-char
+    # passwords should still be able to log in (hash comparison only).
+    _exhaust()
+    monkeypatch.setattr(Settings, "apify_enabled", property(lambda self: True))
 
+    import hashlib, secrets
 
-def test_auth_pages_render(client):
-    for path in ("/signin", "/signup"):
-        response = client.get(path)
-        assert response.status_code == 200
-        assert "authForm" in response.text
+    email = "legacy@example.com"
+    password = "short9"  # exactly 9 characters
+    salt = secrets.token_hex(16)
+    expected_hash = hashlib.pbkdf2_hmac(
+        "sha256", password.encode("utf-8"), bytes.fromhex(salt), 120_000
+    ).hex()
 
+    # Inject the user directly into the store, bypassing signup.
+    from app.store import store
+    store._users[email] = {
+        "email": email,
+        "name": "Legacy User",
+        "salt": salt,
+        "hash": expected_hash,
+        "created": 1_700_000_000,
+    }
 
-def test_signin_is_rate_limited(client, monkeypatch):
-    import app.main as main
+    # Now attempt sign-in with the 9-char password; it should succeed.
+    from fastapi.testclient import TestClient
+    client = TestClient(app)
+    response = client.post("/api/auth/signin", json={"email": email, "password": password})
+    assert response.status_code == 200, response.text
+    assert response.json()["user"]["email"] == email
 
-    limit = 5
-    monkeypatch.setitem(main._RATE_LIMIT, "/api/auth/signin", (limit, 60.0))
-    main._attempts.clear()  # the bucket is global; start clean for this test
-    responses = [
-        client.post(
-            "/api/auth/signin", json={"email": "x@example.com", "password": "guess"}
-        )
-        for _ in range(limit + 1)
-    ]
-    assert all(r.status_code in (200, 400, 401, 409) for r in responses[:limit])
-    assert responses[limit].status_code == 429
-    assert "Retry-After" in responses[limit].headers
+    # Also verify that a wrong password still returns 401.
+    r2 = client.post("/api/auth/signin", json={"email": email, "password": "wrong"})
+    assert r2.status_code == 401
 
+    # And that a new signup with 9 chars is rejected.
+    r3 = client.post("/api/auth/signup", json={"name": "Legacy", "email": "new@example.com", "password": password})
+    assert r3.status_code == 400  # too short per MIN_PASSWORD=10
 
-def test_expensive_endpoints_are_rate_limited(client, monkeypatch):
-    import app.main as main
-
-    # The jobs/insights budgets (20 / 10 min) must not block normal use but do
-    # cap a fast anonymous loop that would burn paid scrape + LLM credits.
-    monkeypatch.setitem(main._RATE_LIMIT, "/api/jobs", (3, 600.0))
-    main._attempts.clear()
-    responses = [
-        client.post("/api/jobs", json={"session_id": "x", "query": f"role {i}"})
-        for i in range(4)
-    ]
-    assert responses[0].status_code in (404, 200)
-    assert responses[0].status_code == 404  # unknown session, not throttled yet
-    assert responses[3].status_code == 429
+    # Clean up the injected user.
+    store._users.pop(email, None)

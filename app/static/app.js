@@ -156,7 +156,7 @@ async function boot() {
   }
 
   try {
-    const health = await (await fetch("/api/health")).json();
+    const health = await (await fetch("/api/meta")).json();
     const chips = [];
     chips.push(
       health.model.enabled

@@ -197,27 +197,7 @@ def me(rolesignal_session: str | None = Cookie(default=None)) -> dict:
 
 @app.get("/api/health")
 def health() -> dict:
-    return {
-        "status": "ok",
-        "version": VERSION,
-        "model": {
-            "enabled": settings.llm_enabled,
-            "name": settings.openai_model,
-            "label": settings.model_label,
-        },
-        "apify": {
-            "enabled": settings.apify_enabled,
-            "actors": {
-                "linkedin": settings.linkedin_actor,
-                "naukri": settings.naukri_actor,
-            }
-            if settings.apify_enabled
-            else {},
-        },
-        "feeds": active_feeds(),
-        "limits": {"default_jobs": settings.default_limit, "max_jobs": settings.max_limit,
-                   "max_upload_mb": settings.max_upload_mb},
-    }
+    return {"status": "ok"}
 
 
 @app.post("/api/resume")
@@ -372,4 +352,21 @@ def generate_insights(payload: InsightRequest) -> dict:
 @app.get("/api/meta")
 def meta() -> dict:
     """Small helper the UI uses for empty-state copy."""
-    return {"feeds": job_pkg.AVAILABLE_FEEDS, "version": VERSION}
+    return {
+        "feeds": job_pkg.AVAILABLE_FEEDS,
+        "version": VERSION,
+        "model": {
+            "enabled": settings.llm_enabled,
+            "name": settings.openai_model,
+            "label": settings.model_label,
+        },
+        "apify": {
+            "enabled": settings.apify_enabled,
+            "actors": {
+                "linkedin": settings.linkedin_actor,
+                "naukri": settings.naukri_actor,
+            }
+            if settings.apify_enabled
+            else {},
+        },
+    }

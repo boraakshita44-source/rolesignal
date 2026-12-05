@@ -82,7 +82,7 @@
             <button type="button" data-q="frontend engineer">Frontend</button>
           </div>
 
-          <p class="home-note">No account needed to try · PDF, DOCX or TXT · resumes never leave this machine.</p>
+          <p class="home-note">No account needed to try · PDF, DOCX or TXT · resumes are processed locally when possible. When a key is configured they are sent to the LLM API for structured extraction; otherwise the offline parser runs entirely on this machine.</p>
         </div>
 
         <div class="home-stage" aria-hidden="true">
@@ -308,7 +308,7 @@
           <b>Account</b>
           <a href="/signin">Sign in</a>
           <a href="/signup">Create account</a>
-          <a href="/api/health">System status</a>
+          <a href="/api/meta">System status</a>
         </div>
         <div>
           <b>Under the hood</b>
@@ -317,7 +317,7 @@
           <span>MCP server</span>
         </div>
       </nav>
-      <p class="foot-legal">© <span id="footYear">2026</span> RoleSignal · accounts and uploads stay on this machine.</p>
+      <p class="foot-legal">© <span id="footYear">2026</span> RoleSignal · accounts and uploads stay on this machine unless a key or Apify token is configured, in which case resume text and job queries are transmitted only to the respective service provider for the duration of the session.</p>
     </footer>
 
     <script src="/static/home.js"></script>

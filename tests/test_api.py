@@ -37,10 +37,16 @@ def upload(monkeypatch) -> str:
     return response.json()["session_id"]
 
 
-def test_health_reports_capabilities():
+def test_health_is_minimal():
     body = client.get("/api/health").json()
-    assert body["status"] == "ok"
+    assert body == {"status": "ok"}
+
+
+def test_meta_returns_capabilities():
+    body = client.get("/api/meta").json()
     assert "model" in body and "apify" in body
+    assert body["model"]["enabled"] in (True, False)
+    assert body["apify"]["enabled"] in (True, False)
 
 
 def test_resume_upload_parses_profile(monkeypatch):
