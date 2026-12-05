@@ -89,9 +89,13 @@ The front-end is plain HTML/CSS/JS with no build step, in three surfaces:
   description, matched skills and remaining gaps. Below 1200px the detail panel becomes a
   bottom sheet. Saved jobs are kept in `localStorage`.
 - **Accounts** (`/signin`, `/signup`) — email + password with PBKDF2-SHA256 hashes and a
-  30-day HttpOnly cookie session, stored in `data/users.json` (git-ignored). Signed-out
-  visitors are redirected to `/signin`; **Continue as guest** opens the board without an
-  account.
+  30-day HttpOnly cookie session, stored in `data/users.json` (git-ignored) locally or in
+  Postgres through `DATABASE_URL`. Signed-out visitors are redirected to `/signin`;
+  **Continue as guest** opens the board without an account.
+- **Activity log** (`/admin/activity?token=…`) — every sign-up, sign-in, sign-out, resume
+  upload, job search and roadmap request, appended to the `activity_log` table (kept 90
+  days) and shown newest first in IST. The page stays off until `ADMIN_TOKEN` is set, so an
+  existing deployment exposes nothing new.
 
 All depth is CSS 3D — rotating brand cube, floating match-card deck on the auth page and a
 pointer-tilt hero — so there is no 3D library and no CDN dependency.
@@ -114,6 +118,7 @@ All settings are environment variables (see `.env.example`). Nothing is required
 | `USE_SAMPLE_FALLBACK` | `0` to disable the bundled demo feed entirely |
 | `UPSTREAM_DAILY_CAP` | Total paid LLM + Apify calls per UTC day; `/api/jobs` and `/api/insights` return 503 once it is used up (cache hits and the free keyless boards still work). `0` disables |
 | `LLM_CACHE_SECONDS` | How long an identical LLM prompt is served from memory instead of re-billed |
+| `ADMIN_TOKEN` | Token for `/admin/activity`; set it on the host, never in the repo. Empty keeps the page off |
 
 ## API
 
@@ -127,6 +132,7 @@ All settings are environment variables (see `.env.example`). Nothing is required
 | `POST` | `/api/resume` | Multipart upload → structured profile + `session_id` |
 | `POST` | `/api/jobs` | `{session_id, query, location, limit, remote_only}` → ranked matches |
 | `POST` | `/api/insights` | `{session_id, target_role, horizon_weeks}` → gap + roadmap |
+| `GET` | `/admin/activity?token=…&limit=200` | Activity log — needs `ADMIN_TOKEN` |
 
 ```bash
 curl -s -F "file=@data/sample_resume.pdf" http://127.0.0.1:8000/api/resume
@@ -233,6 +239,12 @@ Railway's free plan and Fly.io (card) run the same image.
 
 - **Scraping.** LinkedIn and Naukri are read through Apify actors; actor ids change over time,
   so pin them in `.env`. Respect both platforms' terms and your Apify plan's rate limits.
+- **What the activity log stores.** Each event keeps a timestamp, the account email (empty
+  for guests), the event kind and a short detail — the search query and location, the
+  uploaded filename, or the sign-in IP. Rows live in the same database as the accounts,
+  nothing older than 90 days is kept, and only `ADMIN_TOKEN` opens the page. Without the
+  page: `SELECT to_timestamp(at), email, kind, detail FROM activity_log ORDER BY at DESC
+  LIMIT 50;` in your database console.
 - **Scanned PDFs** (image-only) produce no text. They need OCR before upload; the API returns a
   clear 422 rather than an empty profile.
 - **Sessions** are in-memory with a two-hour TTL — fine for a single instance, swap `app/store.py`

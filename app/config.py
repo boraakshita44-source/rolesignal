@@ -87,6 +87,7 @@ class Settings:
     feed_cache_seconds: int
     upstream_daily_cap: int
     llm_cache_seconds: int
+    admin_token: str
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -117,6 +118,9 @@ class Settings:
             # Identical LLM prompts are served from memory for this long, so
             # repeat calls cost nothing and do not count against the cap.
             llm_cache_seconds=int(os.getenv("LLM_CACHE_SECONDS", "3600")),
+            # Token for the /admin/activity page. Empty (the default) leaves the
+            # page switched off, so a deployment without it exposes nothing.
+            admin_token=os.getenv("ADMIN_TOKEN", "").strip(),
         )
 
     @property

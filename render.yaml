@@ -25,6 +25,10 @@ services:
       # Render asks for sync:false values on first blueprint apply and on sync.
       - key: DATABASE_URL
         sync: false
+      # Token for /admin/activity?token=… (signups, sign-ins, sign-outs and what
+      # each account searched or uploaded). Unset = the page is off.
+      - key: ADMIN_TOKEN
+        sync: false
       - key: OPENAI_BASE_URL
         value: https://api.groq.com/openai/v1
       - key: OPENAI_MODEL

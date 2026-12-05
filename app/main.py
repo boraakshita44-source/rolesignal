@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import hmac
 import threading
 import time
 from collections import defaultdict, deque
+from datetime import datetime, timedelta, timezone
 from html import escape as html_escape
 from pathlib import Path
 
@@ -54,6 +56,11 @@ _attempts_lock = threading.Lock()
 def _client_key(request: Request) -> str:
     forwarded = request.headers.get("x-forwarded-for", "")
     return forwarded.split(",")[0].strip() or (request.client.host if request.client else "unknown")
+
+
+def _signed_in_email(token: str | None) -> str:
+    """Account behind this request, or "" for a guest (the board allows both)."""
+    return (auth.accounts.user_for(token) or {}).get("email", "")
 
 
 @app.middleware("http")
@@ -161,22 +168,24 @@ def _start(response: Response, email: str) -> None:
 
 
 @app.post("/api/auth/signup")
-def signup(payload: Credentials, response: Response) -> dict:
+def signup(payload: Credentials, response: Response, request: Request) -> dict:
     try:
         user = auth.accounts.signup(payload.name, payload.email, payload.password)
     except auth.AuthError as exc:
         raise HTTPException(exc.status, str(exc)) from exc
     _start(response, user["email"])
+    auth.accounts.log_activity("signup", user["email"], f"ip {_client_key(request)}")
     return {"user": user}
 
 
 @app.post("/api/auth/signin")
-def signin(payload: Credentials, response: Response) -> dict:
+def signin(payload: Credentials, response: Response, request: Request) -> dict:
     try:
         user = auth.accounts.signin(payload.email, payload.password)
     except auth.AuthError as exc:
         raise HTTPException(exc.status, str(exc)) from exc
     _start(response, user["email"])
+    auth.accounts.log_activity("signin", user["email"], f"ip {_client_key(request)}")
     return {"user": user}
 
 
@@ -184,8 +193,14 @@ def signin(payload: Credentials, response: Response) -> dict:
 def signout(
     response: Response, rolesignal_session: str | None = Cookie(default=None)
 ) -> dict:
+    # Resolve the account first: ending the session deletes the only row that
+    # links a token to an email, and a sign-out is exactly what the audit log is
+    # here to keep.
+    user = auth.accounts.user_for(rolesignal_session)
     auth.accounts.end_session(rolesignal_session)
     response.delete_cookie(auth.COOKIE_NAME, path="/")
+    if user:
+        auth.accounts.log_activity("signout", user["email"])
     return {"ok": True}
 
 
@@ -201,7 +216,9 @@ def health() -> dict:
 
 
 @app.post("/api/resume")
-async def upload_resume(file: UploadFile = File(...)) -> dict:
+async def upload_resume(
+    file: UploadFile = File(...), rolesignal_session: str | None = Cookie(default=None)
+) -> dict:
     filename = file.filename or "resume.pdf"
     suffix = Path(filename).suffix.lower()
     if suffix not in SUPPORTED_SUFFIXES:
@@ -241,6 +258,11 @@ async def upload_resume(file: UploadFile = File(...)) -> dict:
         )
 
     session = store.create(profile, filename, parser, pages)
+    auth.accounts.log_activity(
+        "resume_upload",
+        _signed_in_email(rolesignal_session),
+        f"{filename} · {pages} page(s) · {parser}",
+    )
     return {
         "session_id": session.id,
         "filename": filename,
@@ -276,7 +298,9 @@ def _upstream_guarded_fresh_scrape(
 
 
 @app.post("/api/jobs")
-def search(payload: JobSearchRequest) -> dict:
+def search(
+    payload: JobSearchRequest, rolesignal_session: str | None = Cookie(default=None)
+) -> dict:
     session = store.get(payload.session_id)
     if session is None:
         raise HTTPException(404, "Session expired or unknown. Upload the resume again.")
@@ -297,6 +321,11 @@ def search(payload: JobSearchRequest) -> dict:
     session.matches = matches
     session.reports = reports
     session.last_query = query
+    auth.accounts.log_activity(
+        "jobs_search",
+        _signed_in_email(rolesignal_session),
+        f"{query} · {location or 'anywhere'} · {len(matches)} match(es)",
+    )
 
     elapsed = int((time.perf_counter() - started) * 1000)
     return {
@@ -311,7 +340,9 @@ def search(payload: JobSearchRequest) -> dict:
 
 
 @app.post("/api/insights")
-def generate_insights(payload: InsightRequest) -> dict:
+def generate_insights(
+    payload: InsightRequest, rolesignal_session: str | None = Cookie(default=None)
+) -> dict:
     session = store.get(payload.session_id)
     if session is None:
         raise HTTPException(404, "Session expired or unknown. Upload the resume again.")
@@ -342,6 +373,12 @@ def generate_insights(payload: InsightRequest) -> dict:
             "the next UTC day.",
             headers={"Retry-After": str(upstream.retry_after_seconds())},
         ) from exc
+    auth.accounts.log_activity(
+        "insights",
+        _signed_in_email(rolesignal_session),
+        f"{payload.target_role.strip() or session.profile.headline or 'general'}"
+        f" · {payload.horizon_weeks} weeks",
+    )
     return {
         "gap": gap.model_dump(),
         "roadmap": roadmap.model_dump(mode="json"),
@@ -377,3 +414,79 @@ def meta() -> dict:
             else {},
         },
     }
+
+
+# --------------------------------------------------------------------------- #
+# Activity log page
+#
+# Off unless ADMIN_TOKEN is set on the host: without a token there is no way to
+# read the log over HTTP, and there is deliberately no default password. The
+# events themselves are always recorded (who signed up/in/out, what each account
+# uploaded and searched) so the history is there once the token is added.
+# --------------------------------------------------------------------------- #
+
+_IST = timezone(timedelta(hours=5, minutes=30))
+
+_ADMIN_CSS = """
+  :root { color-scheme: dark; }
+  body { margin: 0; padding: 32px; background: #0d1117; color: #e6edf3;
+         font: 15px/1.55 ui-sans-serif, system-ui, sans-serif; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  p.note { margin: 0 0 20px; color: #8b949e; font-size: 13px; }
+  table { border-collapse: collapse; width: 100%; font-size: 14px; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid #21262d;
+           vertical-align: top; }
+  th { color: #8b949e; font-weight: 600; font-size: 12px; text-transform: uppercase;
+       letter-spacing: .04em; }
+  code { background: #161b22; border: 1px solid #21262d; border-radius: 4px;
+         padding: 1px 6px; font-size: 12.5px; }
+  .guest { color: #8b949e; font-style: italic; }
+  .empty { color: #8b949e; text-align: center; padding: 28px; }
+"""
+
+
+def _ist(seconds: int) -> str:
+    """Epoch seconds as IST, without depending on the host's tz database."""
+    try:
+        return datetime.fromtimestamp(int(seconds), _IST).strftime("%Y-%m-%d %H:%M")
+    except (OSError, OverflowError, ValueError):
+        return "-"
+
+
+@app.get("/admin/activity", include_in_schema=False)
+def admin_activity(token: str = "", limit: int = 200) -> HTMLResponse:
+    """Who signed up, signed in, signed out, and what they uploaded or searched."""
+    expected = settings.admin_token
+    if not expected:
+        raise HTTPException(
+            403, "Activity log is disabled. Set ADMIN_TOKEN on the host to enable it."
+        )
+    if not hmac.compare_digest(token.strip(), expected):
+        raise HTTPException(403, "Wrong or missing token.")
+
+    events = auth.accounts.recent_activity(limit)
+
+    def who(email: str) -> str:
+        return html_escape(email) if email else '<span class="guest">guest</span>'
+
+    rows = "".join(
+        f"<tr><td>{_ist(event['at'])}</td><td>{who(event['email'])}</td>"
+        f"<td><code>{html_escape(event['kind'])}</code></td>"
+        f"<td>{html_escape(event['detail']) or '-'}</td></tr>"
+        for event in events
+    ) or '<tr><td colspan="4" class="empty">No events recorded yet.</td></tr>'
+
+    html = (
+        '<!doctype html><html lang="en"><head><meta charset="utf-8">'
+        '<meta name="viewport" content="width=device-width, initial-scale=1">'
+        '<meta name="robots" content="noindex">'
+        "<title>RoleSignal - activity</title>"
+        f"<style>{_ADMIN_CSS}</style></head><body>"
+        "<h1>Activity log</h1>"
+        f'<p class="note">{len(events)} most recent event(s) · times in IST · '
+        f"kept for {auth.ACTIVITY_RETENTION_DAYS} days</p>"
+        '<table><thead><tr><th>When (IST)</th><th>Account</th>'
+        "<th>Event</th><th>Detail</th></tr></thead><tbody>"
+        f"{rows}</tbody></table></body></html>"
+    )
+    return HTMLResponse(html, headers={"Cache-Control": "no-store"})
